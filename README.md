@@ -1,15 +1,13 @@
 <div align="center">
 
-# tuigram
+# tellurium
 
 **Telegram at the speed of your keyboard.**
 
 A terminal Telegram client (TUI) with vim keys, inline photos, reactions and search across your whole history.<br>
 Written in Rust on [TDLib](https://github.com/tdlib/td), the library behind Telegram's own apps.
 
-[![Release](https://img.shields.io/github/v/release/erictran308/tuigram)](https://github.com/erictran308/tuigram/releases/latest)
-[![crates.io](https://img.shields.io/crates/v/tuigram-cli.svg)](https://crates.io/crates/tuigram-cli)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
 **[Download for macOS, Linux or Windows](#get-started)** and log in. Nothing to set up.<br>
 With Rust: `cargo binstall tuigram-cli` gets the same ready-made app.
@@ -17,6 +15,8 @@ With Rust: `cargo binstall tuigram-cli` gets the same ready-made app.
 <img src="docs/hero.png" alt="tuigram: the chat list with folder tabs, photos, unread counts and a secret chat, beside a group chat with a pinned message, a photo with reactions and a reply">
 
 </div>
+
+tellurium is a GPLv3 fork of [tuigram](https://github.com/erictran308/tuigram) by Eric Tran, built from its source code; see [Credits](#credits). The download and install sections below still point to tuigram's releases.
 
 ---
 
@@ -347,7 +347,7 @@ Environment variables:
 ## Development
 
 ```sh
-git clone https://github.com/erictran308/tuigram && cd tuigram
+git clone https://github.com/x-mauve/tellurium && cd tellurium
 cargo run       # uses the same data folder as the installed app, or TG_DATA_DIR
 cargo test
 ```
@@ -361,6 +361,10 @@ Copy `.env.example` to `.env` to keep a separate development session (for exampl
 - Voice messages decoded with a trimmed copy of [opus-decoder](https://crates.io/crates/opus-decoder) (ported from [libopus](https://opus-codec.org)), and played through [cpal](https://github.com/RustAudio/cpal) on macOS and Windows, ALSA on Linux
 - Colors from [Catppuccin](https://catppuccin.com), [Tokyo Night](https://github.com/folke/tokyonight.nvim), [Dracula](https://draculatheme.com), [Gruvbox](https://github.com/morhetz/gruvbox), [Nord](https://www.nordtheme.com) and [Rosé Pine](https://rosepinetheme.com)
 
+## Credits
+
+tellurium is based on the source code of [tuigram](https://github.com/erictran308/tuigram), created by Eric Tran and released under the MIT License. The original MIT license text is kept in [licenses/MIT-tuigram.txt](licenses/MIT-tuigram.txt).
+
 ## License
 
-[MIT](LICENSE)
+tellurium is licensed under the [GNU General Public License v3.0](LICENSE). Code taken from tuigram remains under the MIT License; see [Credits](#credits).
