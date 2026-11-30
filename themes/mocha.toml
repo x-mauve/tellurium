@@ -1,7 +1,7 @@
 # Catppuccin Mocha, tellurium's default theme: https://catppuccin.com/palette
 #
 # To make your own theme, copy this file into the themes folder in tellurium's
-# data folder (`tellurium --help` prints where that is) under a new name, such
+# data folder (`tellur --help` prints where that is) under a new name, such
 # as my-theme.toml, change the colors, and pick it in the ? popup. To change
 # just a few colors, start the file with `inherits = "mocha"` (or another
 # theme's name) and list only those.

@@ -94,7 +94,7 @@ There are two ways to install tellurium:
 - **Download it** (or `cargo binstall tellurium`). Ready-made apps come with tellurium's own Telegram API key, so you just log in.
 - **Build it from source** with `cargo install`. You bring your own API key, which takes two minutes on Telegram's site.
 
-To look around first, `tellurium --demo` shows made-up chats without logging in: `1`–`5` switch scenes, `t` changes the theme, `q` quits.
+To look around first, `tellur --demo` shows made-up chats without logging in: `1`–`5` switch scenes, `t` changes the theme, `q` quits.
 
 ### Download (recommended)
 
@@ -104,11 +104,11 @@ To look around first, `tellurium --demo` shows made-up chats without logging in:
 cargo binstall tellurium
 ```
 
-Otherwise, on macOS or Linux, paste this into a terminal. It puts `tellurium` in `~/.local/bin`:
+Otherwise, on macOS or Linux, paste this into a terminal. It puts `tellur` in `~/.local/bin`:
 
 ```sh
 mkdir -p ~/.local/bin
-curl -fsSL https://github.com/x-mauve/tellurium/releases/latest/download/tellurium-aarch64-apple-darwin.tar.gz | tar xz -C ~/.local/bin tellurium
+curl -fsSL https://github.com/x-mauve/tellurium/releases/latest/download/tellurium-aarch64-apple-darwin.tar.gz | tar xz -C ~/.local/bin tellur
 ```
 
 Swap the file name for your computer's:
@@ -122,11 +122,11 @@ Swap the file name for your computer's:
 | Windows, x86_64 | [`tellurium-x86_64-pc-windows-msvc.zip`](https://github.com/x-mauve/tellurium/releases/latest/download/tellurium-x86_64-pc-windows-msvc.zip) |
 | Windows, ARM64 | [`tellurium-aarch64-pc-windows-msvc.zip`](https://github.com/x-mauve/tellurium/releases/latest/download/tellurium-aarch64-pc-windows-msvc.zip) |
 
-- **Windows:** download the `.zip`, unzip it, and run `tellurium.exe` from Windows Terminal.
+- **Windows:** download the `.zip`, unzip it, and run `tellur.exe` from Windows Terminal.
 - **Linux:** needs Ubuntu 24.04, Debian 13, Fedora 40 or newer, plus libc++: `sudo apt install libc++1` (Fedora: `sudo dnf install libcxx`). Voice messages play through ALSA's libasound, which desktops have; without it, everything else still works.
-- **macOS:** if you downloaded the file in a browser instead, macOS blocks the app. Run `xattr -d com.apple.quarantine tellurium` once to allow it.
+- **macOS:** if you downloaded the file in a browser instead, macOS blocks the app. Run `xattr -d com.apple.quarantine tellur` once to allow it.
 
-If `tellurium` isn't found afterwards, add `~/.local/bin` to your `PATH`. Each file comes with a signed record of the commit it was built from; to check one, run `gh attestation verify <file> --repo x-mauve/tellurium`.
+If `tellur` isn't found afterwards, add `~/.local/bin` to your `PATH`. Each file comes with a signed record of the commit it was built from; to check one, run `gh attestation verify <file> --repo x-mauve/tellurium`.
 
 **2. Run it.**
 
@@ -134,7 +134,7 @@ If `tellurium` isn't found afterwards, add `~/.local/bin` to your `PATH`. Each f
 tellurium
 ```
 
-**3. Log in.** Type your phone number, or press Tab and scan the QR code with Telegram on your phone. That's it: next time, `tellurium` takes you straight to your chats.
+**3. Log in.** Type your phone number, or press Tab and scan the QR code with Telegram on your phone. That's it: next time, `tellur` takes you straight to your chats.
 
 ### Build from source
 
@@ -148,7 +148,7 @@ Works on Linux, macOS and Windows, on x86_64 and ARM64.
 
 **2. Get your API key (once).** Builds from source have no API key: their code is public, and a key published there would get blocked by Telegram for everyone. Sign in at [my.telegram.org](https://my.telegram.org), open **API development tools**, and create an app with any name.
 
-**3. Run it.** Type `tellurium`, paste your `api_id` and `api_hash` when asked, then log in with your phone number or a QR code. tellurium saves the key, so you only do this once.
+**3. Run it.** Type `tellur`, paste your `api_id` and `api_hash` when asked, then log in with your phone number or a QR code. tellurium saves the key, so you only do this once.
 
 ### Using your own API key
 
@@ -321,11 +321,11 @@ Where Telegram is blocked, tellurium can connect through a proxy. Type `:proxy` 
 
 `Enter` on a proxy link in a message asks to use it, naming the server. A proxy sees your IP address and when you use Telegram, but not your messages, which are encrypted to Telegram's servers. An MTProto proxy can also put a channel it promotes in your chat list, marked "proxy sponsor".
 
-To log in through one, set it before starting tellurium: `TG_PROXY=socks5://host:1080 tellurium`, or `proxy = "socks5://host:1080"` in `settings.toml` (in [your data folder](#your-data)). `TG_PROXY` wins over the saved one. If the proxy set can't be used, tellurium says why and doesn't connect at all until it's fixed. The status bar says "Connecting…" or "Waiting for network…" while Telegram can't be reached.
+To log in through one, set it before starting tellurium: `TG_PROXY=socks5://host:1080 tellur`, or `proxy = "socks5://host:1080"` in `settings.toml` (in [your data folder](#your-data)). `TG_PROXY` wins over the saved one. If the proxy set can't be used, tellurium says why and doesn't connect at all until it's fixed. The status bar says "Connecting…" or "Waiting for network…" while Telegram can't be reached.
 
 ## Your data
 
-Everything lives in one folder on your machine (`tellurium --help` prints its path):
+Everything lives in one folder on your machine (`tellur --help` prints its path):
 
 | OS | Location |
 | --- | --- |

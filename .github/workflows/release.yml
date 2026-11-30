@@ -160,7 +160,7 @@ jobs:
         if: matrix.run
         shell: bash
         run: |
-          bin=target/${{ matrix.target }}/release/tellurium$EXE
+          bin=target/${{ matrix.target }}/release/tellur$EXE
           "$bin" --version
           # Captured first: with pipefail, grep -q closing the pipe early
           # would count as a failure of the binary.
@@ -173,12 +173,12 @@ jobs:
         shell: bash
         run: |
           mkdir dist
-          cp "target/${{ matrix.target }}/release/tellurium$EXE" README.md LICENSE dist/
+          cp "target/${{ matrix.target }}/release/tellur$EXE" README.md LICENSE dist/
           cd dist
           if [ "${{ runner.os }}" = Windows ]; then
-            7z a ../tellurium-${{ matrix.target }}.zip tellurium.exe README.md LICENSE
+            7z a ../tellurium-${{ matrix.target }}.zip tellur.exe README.md LICENSE
           else
-            tar czf ../tellurium-${{ matrix.target }}.tar.gz tellurium README.md LICENSE
+            tar czf ../tellurium-${{ matrix.target }}.tar.gz tellur README.md LICENSE
           fi
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

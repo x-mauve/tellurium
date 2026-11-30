@@ -2,11 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-tellurium: a Telegram *user* client (not a bot) for the terminal, built on TDLib (`tdlib-rs`) and ratatui, with vim-style modes. Published on crates.io as `tellurium` (the name `tellurium` was taken); the binary is `tellurium`.
+tellurium: a Telegram *user* client (not a bot) for the terminal, built on TDLib (`tdlib-rs`) and ratatui, with vim-style modes. Published on crates.io as `tellurium`; the binary is `tellur`.
 
 ## Never run the app against the real session
 
-The data directory holds the user's logged-in Telegram session: the platform app-data dir (`tellurium --help` prints it), or `TG_DATA_DIR` if set (e.g. `./.tdlib`). Running the binary reads their chats and sends read receipts (`view_messages`) to real people. Do not `cargo run` to check a change; verify with tests that render into ratatui's `TestBackend` (see existing tests in `src/ui/`). Ask the user to run the app when a change needs to be seen live, or `cargo run -- --demo`, which never starts TDLib.
+The data directory holds the user's logged-in Telegram session: the platform app-data dir (`tellur --help` prints it), or `TG_DATA_DIR` if set (e.g. `./.tdlib`). Running the binary reads their chats and sends read receipts (`view_messages`) to real people. Do not `cargo run` to check a change; verify with tests that render into ratatui's `TestBackend` (see existing tests in `src/ui/`). Ask the user to run the app when a change needs to be seen live, or `cargo run -- --demo`, which never starts TDLib.
 
 ## Commands
 
@@ -16,7 +16,7 @@ cargo test                       # all tests
 cargo test search_matches        # tests whose name contains the string
 cargo clippy --all-targets       # keep it warning-free
 cargo fmt
-cargo install --path .           # puts `tellurium` on PATH (~/.cargo/bin)
+cargo install --path .           # puts `tellur` on PATH (~/.cargo/bin)
 cargo package --list             # check what would be published
 cargo publish --dry-run
 ```
@@ -146,7 +146,7 @@ A t.me link in a message (`picker::telegram_link`, judged by its real host) open
 
 **Clipboard (`clipboard.rs`).** `y` copies with arboard, on Linux through the Wayland data-control protocol where the session is Wayland, else X11's clipboard. Text falls back to an OSC 52 escape sequence when there's no system clipboard, and always goes that way over SSH (`Clipboard.remote`), where the system clipboard is the other computer's; files and photos aren't copied over SSH at all, and `p` / Ctrl-v there say to use the terminal's own paste rather than read the other computer's clipboard. Media is downloaded through TDLib first (`App.copying`); photos are decoded on a blocking thread and come back as `Decoded` to be copied as images, other files are copied as file references. Tests never touch the real clipboard: it would overwrite whatever the user had copied.
 
-**Demo (`demo.rs`).** `tellurium --demo` builds an `App` with made-up chats (`Chats::add_local`, `OpenChat.messages`) and draws it with `ui::draw` in a loop of its own, switching between scenes by setting `App` fields (keys 1–9, 0: reading, replying, reacting, a filtered search, a trip chat with a link preview, poll, formatting and a forward, a bot's buttons, a secret chat with countdowns and a covered photo, `:key`, and the `?` popup's two tabs; then, with Tab only, a forum's topics with one open); each scene builds its chat again, so countdowns start over. It never calls `App::run` or `on_key`, which talk to TDLib: its `Tg::detached` must make no requests. Photos are drawn procedurally, saved to a temp folder and registered with `Images::on_downloaded`, so `Images::fetch` never asks for a download. README screenshots come from it.
+**Demo (`demo.rs`).** `tellur --demo` builds an `App` with made-up chats (`Chats::add_local`, `OpenChat.messages`) and draws it with `ui::draw` in a loop of its own, switching between scenes by setting `App` fields (keys 1–9, 0: reading, replying, reacting, a filtered search, a trip chat with a link preview, poll, formatting and a forward, a bot's buttons, a secret chat with countdowns and a covered photo, `:key`, and the `?` popup's two tabs; then, with Tab only, a forum's topics with one open); each scene builds its chat again, so countdowns start over. It never calls `App::run` or `on_key`, which talk to TDLib: its `Tg::detached` must make no requests. Photos are drawn procedurally, saved to a temp folder and registered with `Images::on_downloaded`, so `Images::fetch` never asks for a download. README screenshots come from it.
 
 **Themes (`theme.rs`).** A theme is a TOML file: a 16-color `[palette]` (neutral names: `bg`, `surface`, `comment`, …, `blue`, `accent`), optional `[colors]` setting single `Colors` roles (a palette name, `#rrggbb` or `reset`), and optional `inherits`. `theme::colors` works out every role from the palette (own bubbles are `bg` tinted with `blue`, less on a light `bg`), so a palette alone is a whole theme. The built-in ones are `themes/*.toml`, embedded with `include_str!` (`BUILT_IN`); the user's are `.toml` files in `themes/` in the data directory, read by `Themes::load` at startup and again whenever `?` opens, so edits show without a restart. A user's file named like a built-in theme replaces it, and `inherits` of its own name then means the built-in one. `Settings.theme` is a theme's file name; one that's missing or broken leaves `Colors::default()` (Mocha) in use with a status message (`App::use_saved_theme`), but stays saved so fixing the file is enough. `App.colors` holds the colors in use. Drawing code uses `Colors` roles (`accent`, `own_bubble`, `search`, …), never palette names. Add a role when a new kind of thing needs a color, and to the README's table. The `?` popup lists the themes after the checkboxes, since the user's can make a long list, and scrolls (`SettingsMenu.settings_scroll`). Its rows wrap rather than run past its edge, a setting's under its own label and a shortcut's under where the descriptions start (`help::lines`), since other languages run long; its size still comes from the unwrapped shortcuts (`help::width`, `help::height`).
 

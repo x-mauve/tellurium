@@ -11,7 +11,7 @@ categories = ["command-line-utilities"]
 exclude = ["AGENTS.md", ".env.example", ".github", "docs"]
 
 [[bin]]
-name = "tellurium"
+name = "tellur"
 path = "src/main.rs"
 
 # `cargo binstall tellurium` installs the binary from the GitHub release,
@@ -22,7 +22,7 @@ path = "src/main.rs"
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/tellurium-{ target }.tar.gz"
 pkg-fmt = "tgz"
-bin-dir = "tellurium{ binary-ext }"
+bin-dir = "tellur{ binary-ext }"
 disabled-strategies = ["quick-install", "compile"]
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]

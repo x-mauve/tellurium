@@ -59,10 +59,10 @@ async fn main() -> Result<()> {
         None => {}
         Some("-h" | "--help") => return print(&help()?),
         Some("-V" | "--version") => {
-            return print(&format!("tellurium {}\n", env!("CARGO_PKG_VERSION")));
+            return print(&format!("tellur {}\n", env!("CARGO_PKG_VERSION")));
         }
         Some("--demo") => return demo::run().await,
-        Some(other) => anyhow::bail!("unknown argument {other:?}; see tellurium --help"),
+        Some(other) => anyhow::bail!("unknown argument {other:?}; see tellur --help"),
     }
 
     // Load config and start TDLib before taking over the terminal, so setup
@@ -183,7 +183,7 @@ async fn main() -> Result<()> {
     result
 }
 
-/// Writes to stdout. A reader that stops early (`tellurium --help | head -1`,
+/// Writes to stdout. A reader that stops early (`tellur --help | head -1`,
 /// `grep -q`) is fine, where `println!` would panic on the closed pipe.
 fn print(text: &str) -> Result<()> {
     match stdout().lock().write_all(text.as_bytes()) {
@@ -204,10 +204,10 @@ development tools). Or install the ready-made app, which has one:
   cargo binstall tellurium"
     };
     Ok(format!(
-        "tellurium {version}
+        "tellur {version}
 Telegram in your terminal, with vim-style keys.
 
-Usage: tellurium [-h | --help] [-V | --version] [--demo]
+Usage: tellur [-h | --help] [-V | --version] [--demo]
 
 Inside the app, the status bar lists the keys for wherever you are;
 press ? for settings and q to quit.

@@ -979,8 +979,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "Confirm on another device" => "Xác nhận trên thiết bị khác",
         "Open this link on a logged-in device:" => "Mở liên kết này trên thiết bị đã đăng nhập:",
         "Can't log in here" => "Không thể đăng nhập ở đây",
-        "Blocked here? See TG_PROXY in tellurium --help" => {
-            "Bị chặn ở đây? Xem TG_PROXY trong tellurium --help"
+        "Blocked here? See TG_PROXY in tellur --help" => {
+            "Bị chặn ở đây? Xem TG_PROXY trong tellur --help"
         }
         "Sending…" => "Đang gửi…",
         "`Enter` submit · `Tab` QR code · `Ctrl-c` quit" => {

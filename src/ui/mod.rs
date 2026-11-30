@@ -403,7 +403,7 @@ fn draw_login(frame: &mut Frame, login: &Login, connection: Option<&'static str>
         let line = match connection {
             crate::app::CONNECTING => format!(
                 "{words} {}",
-                lang::t("Blocked here? See TG_PROXY in tellurium --help")
+                lang::t("Blocked here? See TG_PROXY in tellur --help")
             ),
             _ => words.to_string(),
         };

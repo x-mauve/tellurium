@@ -4,7 +4,7 @@
 
 Report it privately at <https://github.com/x-mauve/tellurium/security/advisories/new> (Security → Report a vulnerability), not in a public issue: tellurium holds people's Telegram sessions, and a public report tells everyone how to reach them before a fix is out.
 
-Say what someone has to send or do, what happens, your tellurium version (`tellurium --version`), OS and terminal.
+Say what someone has to send or do, what happens, your tellurium version (`tellur --version`), OS and terminal.
 
 ## Supported versions
 

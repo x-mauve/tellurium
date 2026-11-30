@@ -1023,8 +1023,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
             "Откройте эту ссылку на устройстве, где вы вошли:"
         }
         "Can't log in here" => "Здесь войти не удаётся",
-        "Blocked here? See TG_PROXY in tellurium --help" => {
-            "Заблокировано? См. TG_PROXY в tellurium --help"
+        "Blocked here? See TG_PROXY in tellur --help" => {
+            "Заблокировано? См. TG_PROXY в tellur --help"
         }
         "Sending…" => "Отправка…",
         "`Enter` submit · `Tab` QR code · `Ctrl-c` quit" => {

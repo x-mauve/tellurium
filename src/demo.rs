@@ -1,4 +1,4 @@
-//! `tellurium --demo`: the real UI filled with made-up chats, for screenshots
+//! `tellur --demo`: the real UI filled with made-up chats, for screenshots
 //! and for a look around before logging in. TDLib never starts, so nothing
 //! is read from or sent to Telegram, and the data directory isn't touched.
 //! The photos are drawn here and written to a temporary folder, removed on
