@@ -172,7 +172,7 @@ Reach for the one home a job already has before writing another:
 - A TDLib request: `Tg::spawn` or `Tg::task`, never awaited by the UI; decoding a sender's bytes: `images::contained`; reading a file the user names: `config::read_small`.
 - What goes out to other people (read receipts, online status, typing, files) goes out from the one place Security names. A second caller is a bug even when it works.
 
-Comments say why, never what: the code names itself. A new or changed `//` comment is at most 2 lines and doesn't restate identifiers or the task at hand; longer rationale goes in this file. Keep the rationale that's real: gotchas, invariants, why TDLib is asked in this order. Doc comments (`///`) describe behavior as the user sees it, at any length. Comments already in the tree stay as they are until their code changes. When behavior changes, `rg` its identifiers and its old wording across comments, this file, the README, the status bar hints and `SHORTCUTS` in the same commit, and a comment saying something is guaranteed names what guarantees it.
+Comments say why, never what: the code names itself. Keep the rationale that's real: gotchas, invariants, why TDLib is asked in this order. When behavior changes, `rg` its identifiers and its old wording across comments, this file, the README, the status bar hints and `SHORTCUTS` in the same commit, and a comment saying something is guaranteed names what guarantees it.
 
 ## Conventions
 
