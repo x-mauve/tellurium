@@ -18,7 +18,7 @@ pub enum Press {
     /// Opens a web link, asking first: a button's words are cut to fit, so
     /// even ones that look like the address may not be all of it.
     Open(Link),
-    /// Opens a `tg:` link in tuigram, if it leads to a chat.
+    /// Opens a `tg:` link in tellurium, if it leads to a chat.
     Telegram(String),
     /// Opens a chat with this person.
     User(i64),
@@ -39,7 +39,7 @@ pub struct Button {
 }
 
 impl Button {
-    /// Enter on it does something in tuigram.
+    /// Enter on it does something in tellurium.
     pub fn works(&self) -> bool {
         !matches!(self.press, Press::Unsupported(_))
     }
@@ -59,7 +59,7 @@ impl Button {
                     &[("host", &one_line(&host))],
                 )
             }
-            Press::Telegram(url) => lang::f("Opens {url} in tuigram", &[("url", url)]),
+            Press::Telegram(url) => lang::f("Opens {url} in tellurium", &[("url", url)]),
             Press::User(_) => lang::f("Opens your chat with {name}", &[("name", &self.label)]),
             Press::Copy(text) => format!("{}: {text}", lang::t("Copies")),
             Press::Send(text) => format!("{}: {text}", lang::t("Sends as you")),
@@ -78,7 +78,7 @@ pub struct Keyboard {
     pub reply: bool,
 }
 
-/// What a button that tuigram can't press says instead.
+/// What a button that tellurium can't press says instead.
 fn elsewhere() -> &'static str {
     lang::t("Only Telegram's own apps can do this")
 }
@@ -115,7 +115,7 @@ fn inline_button(label: &str, kind: &InlineKeyboardButtonType) -> Button {
     use InlineKeyboardButtonType as T;
     let press = match kind {
         T::Callback(c) => Press::Callback(c.data.clone()),
-        // A login link would sign you in to the site; tuigram only opens it.
+        // A login link would sign you in to the site; tellurium only opens it.
         T::Url(u) => link(label, &u.url),
         T::LoginUrl(u) => link(label, &u.url),
         T::User(u) => Press::User(u.user_id),

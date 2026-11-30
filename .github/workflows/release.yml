@@ -1,5 +1,5 @@
-# Builds tuigram for every platform with tuigram's own Telegram API key built
-# in, from the TUIGRAM_API_ID and TUIGRAM_API_HASH repository secrets, so
+# Builds tellurium for every platform with tellurium's own Telegram API key built
+# in, from the TELLURIUM_API_ID and TELLURIUM_API_HASH repository secrets, so
 # people who download a binary don't need to register an app. Pushing a
 # version tag (v0.4.0) attaches the binaries to a GitHub release; running it
 # by hand only builds them, as artifacts of the run.
@@ -76,11 +76,11 @@ jobs:
       - name: Check the API key secrets
         shell: bash
         env:
-          TUIGRAM_API_ID: ${{ secrets.TUIGRAM_API_ID }}
-          TUIGRAM_API_HASH: ${{ secrets.TUIGRAM_API_HASH }}
+          TELLURIUM_API_ID: ${{ secrets.TELLURIUM_API_ID }}
+          TELLURIUM_API_HASH: ${{ secrets.TELLURIUM_API_HASH }}
         run: |
-          if ! [[ "$TUIGRAM_API_ID" =~ ^[0-9]+$ && "$TUIGRAM_API_HASH" =~ ^[0-9a-fA-F]{32}$ ]]; then
-            echo "::error::Set the TUIGRAM_API_ID and TUIGRAM_API_HASH repository secrets (from my.telegram.org)"
+          if ! [[ "$TELLURIUM_API_ID" =~ ^[0-9]+$ && "$TELLURIUM_API_HASH" =~ ^[0-9a-fA-F]{32}$ ]]; then
+            echo "::error::Set the TELLURIUM_API_ID and TELLURIUM_API_HASH repository secrets (from my.telegram.org)"
             exit 1
           fi
 
@@ -127,8 +127,8 @@ jobs:
 
       - name: Build
         env:
-          TUIGRAM_API_ID: ${{ secrets.TUIGRAM_API_ID }}
-          TUIGRAM_API_HASH: ${{ secrets.TUIGRAM_API_HASH }}
+          TELLURIUM_API_ID: ${{ secrets.TELLURIUM_API_ID }}
+          TELLURIUM_API_HASH: ${{ secrets.TELLURIUM_API_HASH }}
           # A native path on every OS (bash's $PWD isn't one on Windows).
           LOCAL_TDLIB_PATH: ${{ github.workspace }}/verified-tdlib/tdlib
         run: cargo build --release --locked --no-default-features --features local-tdlib --target ${{ matrix.target }}
@@ -160,12 +160,12 @@ jobs:
         if: matrix.run
         shell: bash
         run: |
-          bin=target/${{ matrix.target }}/release/tuigram$EXE
+          bin=target/${{ matrix.target }}/release/tellurium$EXE
           "$bin" --version
           # Captured first: with pipefail, grep -q closing the pipe early
           # would count as a failure of the binary.
           help=$("$bin" --help)
-          grep -q "comes with tuigram's own API key" <<< "$help"
+          grep -q "comes with tellurium's own API key" <<< "$help"
 
       # Asset names have no version, so the README can link to
       # releases/latest/download/<name>.
@@ -173,18 +173,18 @@ jobs:
         shell: bash
         run: |
           mkdir dist
-          cp "target/${{ matrix.target }}/release/tuigram$EXE" README.md LICENSE dist/
+          cp "target/${{ matrix.target }}/release/tellurium$EXE" README.md LICENSE dist/
           cd dist
           if [ "${{ runner.os }}" = Windows ]; then
-            7z a ../tuigram-${{ matrix.target }}.zip tuigram.exe README.md LICENSE
+            7z a ../tellurium-${{ matrix.target }}.zip tellurium.exe README.md LICENSE
           else
-            tar czf ../tuigram-${{ matrix.target }}.tar.gz tuigram README.md LICENSE
+            tar czf ../tellurium-${{ matrix.target }}.tar.gz tellurium README.md LICENSE
           fi
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: tuigram-${{ matrix.target }}
-          path: tuigram-${{ matrix.target }}.*
+          name: tellurium-${{ matrix.target }}
+          path: tellurium-${{ matrix.target }}.*
           if-no-files-found: error
 
   release:
@@ -207,11 +207,11 @@ jobs:
       # gh attestation verify <file> --repo x-mauve/tellurium
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: dist/tuigram-*
+          subject-path: dist/tellurium-*
 
       - name: Checksums
         working-directory: dist
-        run: sha256sum tuigram-* > SHA256SUMS
+        run: sha256sum tellurium-* > SHA256SUMS
 
       # The notes are the tag's message (git tag -a vX.Y.Z -F notes.md), and
       # GitHub adds a link to the full list of changes after them. A tag

@@ -391,7 +391,7 @@ pub struct Colors {
     /// Unread badges and the line over unread messages, the NORMAL label,
     /// the Saved Messages title.
     pub primary: Color,
-    /// tuigram's logo in the chat list's border: Telegram's blue.
+    /// tellurium's logo in the chat list's border: Telegram's blue.
     pub logo: Color,
     /// Titles of chats you highlighted with `H`.
     pub highlighted: Color,
@@ -689,7 +689,7 @@ mod tests {
 
     #[test]
     fn the_users_themes_are_the_toml_files_in_the_folder() {
-        let dir = std::env::temp_dir().join(format!("tuigram-themes-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-themes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("mine.toml"), "inherits = \"nord\"").unwrap();
         std::fs::write(dir.join("notes.txt"), "not a theme").unwrap();
@@ -719,7 +719,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_theme_linked_to_a_device_is_refused_not_read() {
-        let dir = std::env::temp_dir().join(format!("tuigram-zero-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-zero-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::os::unix::fs::symlink("/dev/zero", dir.join("zero.toml")).unwrap();
         let themes = Themes::load(&dir);

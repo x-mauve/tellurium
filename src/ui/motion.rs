@@ -1,6 +1,6 @@
 //! Drawing what `crate::motion` times, over what's drawn already.
 //!
-//! When tuigram's window gets focus back, four lights draw the border of
+//! When tellurium's window gets focus back, four lights draw the border of
 //! the pane with the keys, so the eyes find where typing goes. They start a
 //! quarter of the way round from each other, and each ends where the next
 //! one started, so they meet as one line. Where none has been yet the

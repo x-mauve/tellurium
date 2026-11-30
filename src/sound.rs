@@ -2,7 +2,7 @@
 //! headphones. macOS and Windows go through cpal (CoreAudio, WASAPI), whose
 //! libraries every such computer has. Linux goes through ALSA, loaded only
 //! when something first plays rather than linked: servers and containers
-//! often have no libasound, and tuigram must still start there.
+//! often have no libasound, and tellurium must still start there.
 
 use anyhow::Result;
 
@@ -139,7 +139,7 @@ mod device {
             SampleFormat::U16 => stream::<u16>(&device, config, &queue)?,
             SampleFormat::I32 => stream::<i32>(&device, config, &queue)?,
             other => bail!(crate::lang::f(
-                "the sound device takes {format} samples, which tuigram can't make",
+                "the sound device takes {format} samples, which tellurium can't make",
                 &[("format", &other)],
             )),
         };
@@ -179,7 +179,7 @@ mod device {
                     data[take..].fill(T::EQUILIBRIUM);
                     queue.played += (take / channels) as u64;
                 },
-                // Not printed: the screen is tuigram's.
+                // Not printed: the screen is tellurium's.
                 move |e| lock(&failed).failed = Some(e.to_string()),
                 None,
             )
@@ -366,7 +366,7 @@ mod device {
     type Call = unsafe extern "C" fn(*mut Pcm) -> c_int;
     type StrError = unsafe extern "C" fn(c_int) -> *const c_char;
 
-    /// The few functions of libasound tuigram uses.
+    /// The few functions of libasound tellurium uses.
     struct Alsa {
         open: Open,
         set_params: SetParams,
@@ -633,7 +633,7 @@ mod device {
 
     pub fn open() -> Result<Box<dyn Sink>> {
         bail!(crate::lang::t(
-            "tuigram can't play sound on this system yet"
+            "tellurium can't play sound on this system yet"
         ))
     }
 }

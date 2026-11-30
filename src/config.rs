@@ -9,7 +9,7 @@ use crate::lang;
 use crate::{attach, text};
 
 /// Telegram API credentials from https://my.telegram.org. Release binaries
-/// come with tuigram's own ([`built_in_keys`]); other builds have none, and
+/// come with tellurium's own ([`built_in_keys`]); other builds have none, and
 /// the login screen asks once and saves them in the settings file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiKeys {
@@ -54,7 +54,7 @@ include!(concat!(env!("OUT_DIR"), "/built_in_keys.rs"));
 
 /// The API key release binaries come with, so people can log in without
 /// registering an app. CI passes it in from GitHub secrets at compile time
-/// (`TUIGRAM_API_ID` / `TUIGRAM_API_HASH`). It's never in the repository or
+/// (`TELLURIUM_API_ID` / `TELLURIUM_API_HASH`). It's never in the repository or
 /// the published crate, which are public, so `cargo install` builds have none.
 pub fn built_in_keys() -> Option<ApiKeys> {
     let (masked, mask) = BUILT_IN_KEYS?;
@@ -75,7 +75,7 @@ fn unmask(masked: &[u8], mask: &[u8]) -> Option<ApiKeys> {
 }
 
 /// `TG_DATA_DIR`, else the platform's place for app data: `~/Library/Application
-/// Support/tuigram` on macOS, `~/.local/share/tuigram` on Linux, `%LOCALAPPDATA%\tuigram`
+/// Support/tellurium` on macOS, `~/.local/share/tellurium` on Linux, `%LOCALAPPDATA%\tellurium`
 /// on Windows. The same wherever the command is run from.
 pub fn data_dir() -> Result<PathBuf> {
     data_dir_from(var("TG_DATA_DIR"))
@@ -95,7 +95,7 @@ fn data_dir_from(set: Option<String>) -> Result<PathBuf> {
         return Ok(dir);
     }
     let base = dirs::data_local_dir().context("no home directory found; set TG_DATA_DIR")?;
-    Ok(base.join("tuigram"))
+    Ok(base.join("tellurium"))
 }
 
 /// A path as it can be printed: it may come from the environment.
@@ -107,7 +107,7 @@ pub fn shown(path: &Path) -> String {
 /// on every start, as Telegram Desktop does with its own: it holds the
 /// login session and message cache, whatever the umask or the folder it's
 /// in allow. The folders above it are the user's to pick, as there. TDLib
-/// gets its full path, whichever folder tuigram was started in.
+/// gets its full path, whichever folder tellurium was started in.
 fn prepare(dir: &Path) -> Result<PathBuf> {
     let shown = shown(dir);
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {shown}"))?;
@@ -120,7 +120,7 @@ fn prepare(dir: &Path) -> Result<PathBuf> {
     std::path::absolute(dir).with_context(|| format!("cannot find {shown}"))
 }
 
-/// A folder of tuigram's own in `parent`, named after `prefix`: made new,
+/// A folder of tellurium's own in `parent`, named after `prefix`: made new,
 /// never one that's already there, and readable only by the user. In a
 /// shared `/tmp` or `/dev/shm`, a folder someone else made in advance could
 /// hold links that files would be written through, onto the user's own.
@@ -149,7 +149,7 @@ pub fn new_private_dir(parent: &Path, prefix: &str) -> Result<PathBuf> {
 
 /// A file the user put in the data folder (a theme, a sound), whole. Links
 /// are followed, but only to a plain file of at most `max` bytes: a link to
-/// `/dev/zero` or a pipe would otherwise hang tuigram, or fill its memory.
+/// `/dev/zero` or a pipe would otherwise hang tellurium, or fill its memory.
 pub fn read_small(path: &Path, max: u64) -> std::result::Result<Vec<u8>, String> {
     use std::io::Read;
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
@@ -186,8 +186,8 @@ static DOTENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 /// Reads `.env` from the current directory, not its parents, and keeps only
 /// its `TG_*` keys, without touching the process environment. So a `.env` in
 /// some untrusted folder can't set `LD_PRELOAD` or `BROWSER` for the
-/// programs tuigram starts. Only development builds read it: in an installed
-/// tuigram, a `.env` in a cloned repository could pick the folder your
+/// programs tellurium starts. Only development builds read it: in an installed
+/// tellurium, a `.env` in a cloned repository could pick the folder your
 /// session is kept in, or hand you one prepared by whoever wrote it.
 pub fn load_dotenv() {
     if !cfg!(debug_assertions) {
@@ -226,8 +226,8 @@ mod tests {
     #[test]
     fn a_private_folder_is_new_and_only_the_users() {
         let parent = std::env::temp_dir();
-        let a = new_private_dir(&parent, "tuigram-test").unwrap();
-        let b = new_private_dir(&parent, "tuigram-test").unwrap();
+        let a = new_private_dir(&parent, "tellurium-test").unwrap();
+        let b = new_private_dir(&parent, "tellurium-test").unwrap();
         assert_ne!(a, b, "never one that's there already");
         #[cfg(unix)]
         {
@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn the_data_folder_is_kept_for_you_alone_wherever_it_is() {
         use std::os::unix::fs::PermissionsExt;
-        let parent = std::env::temp_dir().join(format!("tuigram-place-{}", std::process::id()));
+        let parent = std::env::temp_dir().join(format!("tellurium-place-{}", std::process::id()));
         std::fs::create_dir_all(&parent).unwrap();
         // As with Telegram Desktop, a folder others can write to above it
         // is yours to pick.

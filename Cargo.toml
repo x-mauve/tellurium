@@ -1,5 +1,5 @@
 [package]
-name = "tuigram-cli"
+name = "tellurium"
 version = "1.9.0"
 edition = "2024"
 description = "Telegram in your terminal: a fast, vim-style Telegram client built on TDLib"
@@ -10,28 +10,27 @@ keywords = ["telegram", "tui", "terminal", "tdlib", "vim"]
 categories = ["command-line-utilities"]
 exclude = ["AGENTS.md", ".env.example", ".github", "docs"]
 
-# The command is `tuigram`; the crate name `tuigram` was taken on crates.io.
 [[bin]]
-name = "tuigram"
+name = "tellurium"
 path = "src/main.rs"
 
-# `cargo binstall tuigram-cli` installs the binary from the GitHub release,
-# which has tuigram's API key built in (see .github/workflows/release.yml).
+# `cargo binstall tellurium` installs the binary from the GitHub release,
+# which has tellurium's API key built in (see .github/workflows/release.yml).
 # Its fallbacks are off: QuickInstall's binaries and building from source
 # would have no key. Without a release binary, binstall says so instead, and
 # `cargo install` remains for building from source.
 [package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/v{ version }/tuigram-{ target }.tar.gz"
+pkg-url = "{ repo }/releases/download/v{ version }/tellurium-{ target }.tar.gz"
 pkg-fmt = "tgz"
-bin-dir = "tuigram{ binary-ext }"
+bin-dir = "tellurium{ binary-ext }"
 disabled-strategies = ["quick-install", "compile"]
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
-pkg-url = "{ repo }/releases/download/v{ version }/tuigram-{ target }.zip"
+pkg-url = "{ repo }/releases/download/v{ version }/tellurium-{ target }.zip"
 pkg-fmt = "zip"
 
 [package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
-pkg-url = "{ repo }/releases/download/v{ version }/tuigram-{ target }.zip"
+pkg-url = "{ repo }/releases/download/v{ version }/tellurium-{ target }.zip"
 pkg-fmt = "zip"
 
 [dependencies]

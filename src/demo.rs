@@ -1,4 +1,4 @@
-//! `tuigram --demo`: the real UI filled with made-up chats, for screenshots
+//! `tellurium --demo`: the real UI filled with made-up chats, for screenshots
 //! and for a look around before logging in. TDLib never starts, so nothing
 //! is read from or sent to Telegram, and the data directory isn't touched.
 //! The photos are drawn here and written to a temporary folder, removed on
@@ -141,7 +141,7 @@ const SCENES: [Scene; 11] = [
 const SCENE_0: usize = 9;
 
 pub async fn run() -> Result<()> {
-    let dir = crate::config::new_private_dir(&std::env::temp_dir(), "tuigram-demo")?;
+    let dir = crate::config::new_private_dir(&std::env::temp_dir(), "tellurium-demo")?;
     let result = show(&dir).await;
     let _ = std::fs::remove_dir_all(&dir);
     result

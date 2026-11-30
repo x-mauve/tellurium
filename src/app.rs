@@ -183,7 +183,7 @@ impl Login {
 /// Something in a message that Enter opens or `y` copies.
 pub enum Target {
     File(MediaFile),
-    /// Message `message_id`'s voice, which tuigram plays itself; only ever
+    /// Message `message_id`'s voice, which tellurium plays itself; only ever
     /// opened. It names its message: the cursor may have moved since.
     Voice {
         message_id: i64,
@@ -355,7 +355,7 @@ fn opens_once(msg: &crate::messages::Msg) -> bool {
 
 /// The file Enter may open from `msg`. Media seen only while open (a voice
 /// message whose timer starts once it's played) isn't handed to another
-/// app, which would keep it; a voice message tuigram plays itself is fine.
+/// app, which would keep it; a voice message tellurium plays itself is fine.
 pub(crate) fn openable_file(msg: &crate::messages::Msg) -> Option<&MediaFile> {
     msg.file
         .as_ref()
@@ -689,7 +689,7 @@ pub struct Finding {
     /// status bar and to match TDLib's answer.
     pub request: String,
     /// The link in a message it came from, which a browser opens instead
-    /// if tuigram can't.
+    /// if tellurium can't.
     pub link: Option<Link>,
 }
 
@@ -868,7 +868,7 @@ pub struct App {
     sound_stamp: Option<Stamp>,
     /// When the sound for new messages last played, for [`RING_GAP`].
     rang_at: Option<Instant>,
-    /// tuigram runs over SSH, so its sound would play on the other computer.
+    /// tellurium runs over SSH, so its sound would play on the other computer.
     pub over_ssh: bool,
     /// Pepper's player, where video messages play through it (see
     /// [`crate::pepper`]): never over SSH, nor in tests.
@@ -929,7 +929,7 @@ pub struct App {
     /// The chat last told you're typing, and the topic in a forum, and
     /// when. `None` once it was told you stopped.
     typing: Option<((i64, Option<i32>), Instant)>,
-    /// Tells the user about new messages while they're away from tuigram.
+    /// Tells the user about new messages while they're away from tellurium.
     notifier: Notifier,
     /// How notifications reach this terminal (never `Auto`).
     notify_with: Notifications,
@@ -938,7 +938,7 @@ pub struct App {
     /// Counts notifications sent, to tell them apart.
     notifications_sent: u64,
     /// Messages from before this (unix time) aren't announced: they came in
-    /// while tuigram wasn't running.
+    /// while tellurium wasn't running.
     notify_since: i32,
     /// Unmuted chats with unread messages, shown in the window title.
     unread_chats: i32,
@@ -1307,7 +1307,7 @@ impl App {
                 else => break,
             }
         }
-        // The terminal would keep the images after tuigram is gone.
+        // The terminal would keep the images after tellurium is gone.
         self.images.drop_all();
         if failed.is_none() {
             self.images.send_deletions(terminal);
@@ -1319,7 +1319,7 @@ impl App {
     }
 
     /// The terminal is gone (a closed window, a dropped SSH connection), or
-    /// tuigram was told to stop: nobody is reading any more, so nothing more
+    /// tellurium was told to stop: nobody is reading any more, so nothing more
     /// is marked read, and it quits as `q` does, going offline first.
     fn hang_up(&mut self) {
         self.terminal_focused = false;
@@ -1352,7 +1352,7 @@ impl App {
             Event::FocusGained => {
                 self.terminal_focused = true;
                 self.focus_reported = true;
-                // Back at tuigram: what was waiting is on screen.
+                // Back at tellurium: what was waiting is on screen.
                 self.notifier.clear();
                 // And where the keys are, shown by lights round the pane,
                 // unless a popup has them.
@@ -1411,7 +1411,7 @@ impl App {
         match event {
             TgEvent::Update(update) => self.on_update(*update),
             TgEvent::ProxyApplied { number, result } => self.on_proxy_applied(number, result),
-            // Telegram's own names for refusing the key, whole: tuigram's
+            // Telegram's own names for refusing the key, whole: tellurium's
             // sentences can quote what was typed, like `@API_ID_bot`.
             TgEvent::Error(message)
                 if matches!(
@@ -1722,7 +1722,8 @@ impl App {
                     // A link in a message goes to the browser, as before.
                     (Err(Missed::Elsewhere), Some(link)) => self.open_link_outside(link),
                     (Err(Missed::Elsewhere), None) => {
-                        self.status = Some(lang::t("tuigram can't open this kind of link").into());
+                        self.status =
+                            Some(lang::t("tellurium can't open this kind of link").into());
                     }
                 }
             }
@@ -2309,7 +2310,7 @@ impl App {
     fn on_auth_state(&mut self, state: AuthorizationState) {
         // TDLib got no parameters past a proxy that can't be used, so
         // nothing should come but its closing; if anything does, the
-        // screen still says why tuigram doesn't connect.
+        // screen still says why tellurium doesn't connect.
         if let Screen::Login(login) = &self.screen
             && matches!(login.step, LoginStep::BadProxy { .. })
             && !matches!(
@@ -2581,7 +2582,7 @@ impl App {
             }
             Some(KeySource::BuiltIn) => {
                 self.built_in_rejected = true;
-                lang::t("Telegram rejected tuigram's built-in key. Use your own.").into()
+                lang::t("Telegram rejected tellurium's built-in key. Use your own.").into()
             }
             Some(KeySource::Saved) | None => {
                 self.settings.api_keys = None;
@@ -3085,7 +3086,7 @@ impl App {
         people
     }
 
-    /// Turns `from:me`, and `from:` a name or a username tuigram knows, into
+    /// Turns `from:me`, and `from:` a name or a username tellurium knows, into
     /// who sent it; TDLib looks up other usernames.
     fn resolve_sender(&self, mut ask: search::Query) -> Result<search::Query, String> {
         let sender = match &ask.from {
@@ -3717,7 +3718,7 @@ impl App {
         }
     }
 
-    /// Someone is at tuigram: its window has focus, and a key was pressed
+    /// Someone is at tellurium: its window has focus, and a key was pressed
     /// recently enough (see [`App::watching`]).
     fn present(&self) -> bool {
         self.terminal_focused && self.idle() < self.away_after()
@@ -3735,7 +3736,7 @@ impl App {
     }
 
     /// The user would see a new message in this chat without being told:
-    /// tuigram's window has focus. Where the terminal never reports focus,
+    /// tellurium's window has focus. Where the terminal never reports focus,
     /// only the chat being read counts.
     /// In a forum, only the topic open is being read: `topic` is the one
     /// the message is in.
@@ -3755,7 +3756,7 @@ impl App {
         }
     }
 
-    /// Online on Telegram while the user is at tuigram: logged in, its window
+    /// Online on Telegram while the user is at tellurium: logged in, its window
     /// focused, and a key pressed in the last [`IDLE_AFTER`].
     fn update_online(&mut self) {
         let online = matches!(self.screen, Screen::Main)
@@ -3770,7 +3771,7 @@ impl App {
 
     /// New messages from TDLib, which already left out muted chats and
     /// messages read elsewhere. Those the user sees anyway, or that came in
-    /// before tuigram started, are dropped.
+    /// before tellurium started, are dropped.
     fn on_notifications(&mut self, update: UpdateNotificationGroup) {
         self.notifier.remove(&update.removed_notification_ids);
         // A secret chat someone started was taken here, though the setting
@@ -3926,7 +3927,7 @@ impl App {
         let Some(mut alert) = self.notifier.due(Instant::now()) else {
             return;
         };
-        // tuigram's own sound went as the messages came (`App::ring_for`),
+        // tellurium's own sound went as the messages came (`App::ring_for`),
         // so the terminal makes none of its own.
         if self.sound.is_some() && !self.over_ssh {
             alert.silent = true;
@@ -4135,7 +4136,7 @@ impl App {
     fn ask_to_log_out(&mut self) {
         let mut lines: Vec<String> = vec![
             lang::t("This ends the session on Telegram and deletes what").into(),
-            lang::t("tuigram keeps on this computer. Logging in again").into(),
+            lang::t("tellurium keeps on this computer. Logging in again").into(),
             lang::t("takes a code, and your password if you have one.").into(),
         ];
         if self.chats.has_secret_chats() {
@@ -5013,7 +5014,7 @@ impl App {
             0 if opens_once(msg) => {
                 self.status = Some(format!(
                     "{}: {}",
-                    lang::t("tuigram can't show this only while it's open"),
+                    lang::t("tellurium can't show this only while it's open"),
                     crate::messages::on_phone()
                 ));
             }
@@ -5489,7 +5490,7 @@ impl App {
     }
 
     /// Enter in the button popup: does what the button under the cursor
-    /// does, and closes the popup. One tuigram can't press says why, and
+    /// does, and closes the popup. One tellurium can't press says why, and
     /// the popup stays.
     fn press_button(&mut self) {
         let Some(menu) = &self.button_menu else {
@@ -6164,8 +6165,8 @@ impl App {
             }
             // A chat, a message or an invite on Telegram opens here. Where
             // the link really goes decides, not its words, so it can't be
-            // disguised; anything tuigram can't open goes to the browser.
-            // A proxy, which all of tuigram's connection to Telegram would
+            // disguised; anything tellurium can't open goes to the browser.
+            // A proxy, which all of tellurium's connection to Telegram would
             // go through: only once you say so, naming it.
             Target::Link(link) if proxy::is_link(&link.url) => self.ask_to_use_proxy(&link.url),
             Target::Link(link) if picker::telegram_link(&link.url) => {
@@ -6224,7 +6225,7 @@ impl App {
             KeyCode::Char('l') | KeyCode::Right => self.view_next_photo(true),
             KeyCode::Char('j' | '+' | '=') => view.zoom_in(),
             KeyCode::Char('k' | '-') => view.zoom_out(),
-            // It closes first: the app comes up over tuigram anyway, and a
+            // It closes first: the app comes up over tellurium anyway, and a
             // warning about the file mustn't come up under the photo.
             // What Telegram says can't be saved isn't handed to an app that
             // can save it: it's shown here instead.
@@ -7057,7 +7058,7 @@ impl App {
         match pasted.content {
             Ok(Paste::Files(paths)) => {
                 // Copied files have absolute paths; anything else would be
-                // looked for wherever tuigram was started.
+                // looked for wherever tellurium was started.
                 let (paths, relative): (Vec<_>, Vec<_>) =
                     paths.into_iter().partition(|p| p.is_absolute());
                 if !relative.is_empty() {
@@ -7255,7 +7256,7 @@ impl App {
                         // Played, to hear what it's like.
                         if self.over_ssh {
                             self.status = Some(
-                                lang::t("Over SSH, tuigram plays no sound: it would play on the other computer")
+                                lang::t("Over SSH, tellurium plays no sound: it would play on the other computer")
                                 .into(),
                             );
                         } else {
@@ -7488,7 +7489,7 @@ impl App {
         }
     }
 
-    /// Where the proxy tuigram starts with is set.
+    /// Where the proxy tellurium starts with is set.
     fn proxy_source(&self) -> &'static str {
         if self.tg.env_proxy().is_some() {
             "TG_PROXY"
@@ -7552,7 +7553,7 @@ impl App {
             return;
         }
         let Some(saved) = self.settings.proxy.as_deref() else {
-            self.status = Some(lang::t("No proxy: tuigram connects to Telegram directly").into());
+            self.status = Some(lang::t("No proxy: tellurium connects to Telegram directly").into());
             return;
         };
         let what = proxy::parse(saved)
@@ -7561,7 +7562,7 @@ impl App {
         self.confirm = Some(Confirm::new(
             lang::t("Connect directly?"),
             vec![
-                lang::f("tuigram would stop using {what}.", &[("what", &what)]),
+                lang::f("tellurium would stop using {what}.", &[("what", &what)]),
                 lang::t(
                     "Telegram would see your IP address, and your network that you use Telegram.",
                 )
@@ -7584,7 +7585,7 @@ impl App {
                 let mut lines = vec![
                     format!("{}{}", lang::t("Proxy:         "), proxy::kind(&proxy)),
                     lang::t(
-                        "tuigram would connect to Telegram through it. It sees your IP address \
+                        "tellurium would connect to Telegram through it. It sees your IP address \
                          and when you use Telegram, not your messages.",
                     )
                     .into(),
@@ -7650,7 +7651,7 @@ impl App {
         match (change, result) {
             (ProxyChange::Start, Ok(())) => {}
             // TDLib started with its network off, which stays off: logged
-            // in or not, only quitting is left, as for a link tuigram can't
+            // in or not, only quitting is left, as for a link tellurium can't
             // read. The main screen goes, and with it read receipts and
             // being online.
             (ProxyChange::Start, Err(why)) => {
@@ -7743,7 +7744,7 @@ impl App {
 }
 
 /// SIGHUP (the terminal closed, an SSH connection dropped) and SIGTERM, one
-/// message each. They'd otherwise end tuigram on the spot, leaving the user
+/// message each. They'd otherwise end tellurium on the spot, leaving the user
 /// online on Telegram for minutes.
 fn quit_signals() -> UnboundedReceiver<()> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -7919,7 +7920,7 @@ fn mark_downloaded(path: &str) {
             .args([
                 "-w",
                 "com.apple.quarantine",
-                &format!("0081;{now:x};tuigram;"),
+                &format!("0081;{now:x};tellurium;"),
                 path,
             ])
             .stdin(Stdio::null())
@@ -8029,7 +8030,7 @@ mod tests {
 
     #[test]
     fn the_look_rows_change_only_their_own_settings() {
-        let dir = std::env::temp_dir().join(format!("tuigram-look-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-look-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         let tg = Tg::detached(unbounded_channel().0);
@@ -8078,7 +8079,7 @@ mod tests {
 
     #[test]
     fn getting_focus_back_runs_lights_round_the_pane_with_the_keys() {
-        let dir = std::env::temp_dir().join(format!("tuigram-flash-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-flash-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         let tg = Tg::detached(unbounded_channel().0);
@@ -8114,7 +8115,7 @@ mod tests {
 
     #[test]
     fn a_toast_replaced_while_up_stays_in_place() {
-        let dir = std::env::temp_dir().join(format!("tuigram-toast-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-toast-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         let tg = Tg::detached(unbounded_channel().0);
@@ -8139,7 +8140,7 @@ mod tests {
 
     #[test]
     fn the_chat_list_can_go_on_the_right_where_h_and_l_follow_it() {
-        let dir = std::env::temp_dir().join(format!("tuigram-side-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-side-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         let tg = Tg::detached(unbounded_channel().0);
@@ -8269,7 +8270,7 @@ mod tests {
 
     #[test]
     fn a_theme_is_used_and_saved_as_soon_as_it_is_picked() {
-        let dir = std::env::temp_dir().join(format!("tuigram-theme-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-theme-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         let tg = Tg::detached(unbounded_channel().0);
@@ -8328,7 +8329,7 @@ mod tests {
 
     #[test]
     fn the_settings_popup_takes_the_mouse() {
-        let dir = std::env::temp_dir().join(format!("tuigram-mouse-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-mouse-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         let tg = Tg::detached(unbounded_channel().0);
@@ -8381,7 +8382,7 @@ mod tests {
 
     #[test]
     fn a_long_setting_wraps_and_a_click_on_any_of_its_rows_picks_it() {
-        let dir = std::env::temp_dir().join(format!("tuigram-wrap-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-wrap-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         let tg = Tg::detached(unbounded_channel().0);
@@ -8411,7 +8412,7 @@ mod tests {
 
     #[test]
     fn a_language_picked_in_the_settings_speaks_at_once_and_is_saved() {
-        let dir = std::env::temp_dir().join(format!("tuigram-language-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-language-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         let tg = Tg::detached(unbounded_channel().0);
@@ -8454,7 +8455,7 @@ mod tests {
 
     #[test]
     fn a_sound_picked_in_the_settings_plays_and_is_saved() {
-        let dir = std::env::temp_dir().join(format!("tuigram-sound-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-sound-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("sounds")).unwrap();
         std::fs::write(dir.join("sounds/broken.wav"), b"RIFF, and no more").unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
@@ -8595,7 +8596,7 @@ mod tests {
 
     #[test]
     fn themes_in_the_data_folder_are_read_again_when_the_popup_opens() {
-        let dir = std::env::temp_dir().join(format!("tuigram-own-theme-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-own-theme-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("themes")).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         let tg = Tg::detached(unbounded_channel().0);
@@ -8628,7 +8629,7 @@ mod tests {
 
     #[test]
     fn ctrl_r_resizes_the_panes_and_each_press_is_kept_for_next_time() {
-        let dir = std::env::temp_dir().join(format!("tuigram-resize-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-resize-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         let tg = Tg::detached(unbounded_channel().0);
@@ -8705,7 +8706,7 @@ mod tests {
     /// The demo app, with its data in a temp folder of its own.
     fn test_app(tag: &str) -> App {
         // One folder per test, reused by later runs rather than piling up.
-        let dir = std::env::temp_dir().join(format!("tuigram-test-{tag}"));
+        let dir = std::env::temp_dir().join(format!("tellurium-test-{tag}"));
         std::fs::create_dir_all(&dir).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         crate::demo::demo_app(Tg::detached(unbounded_channel().0), images, &dir)
@@ -9857,7 +9858,7 @@ mod tests {
 
     #[test]
     fn proxy_asks_then_sets_the_proxy_now_and_for_next_time_and_says_what_is_wrong() {
-        let dir = std::env::temp_dir().join(format!("tuigram-proxy-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-proxy-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let images = Images::new(Picker::halfblocks(), unbounded_channel().0);
         let tg = Tg::detached(unbounded_channel().0);
@@ -10082,7 +10083,7 @@ mod tests {
             "{rows}"
         );
         assert!(rows.contains("The link has no port"), "{rows}");
-        assert!(rows.contains("start tuigram again"), "{rows}");
+        assert!(rows.contains("start tellurium again"), "{rows}");
         // Nothing takes the screen from it, and Ctrl-c still quits.
         app.on_auth_state(AuthorizationState::WaitPhoneNumber);
         assert!(bad_proxy(&app).is_some());
@@ -10243,7 +10244,7 @@ mod tests {
     }
 
     #[test]
-    fn a_telegram_link_tuigram_cant_open_goes_to_the_browser_with_its_warning() {
+    fn a_telegram_link_tellurium_cant_open_goes_to_the_browser_with_its_warning() {
         let mut app = test_app("link-elsewhere");
         let url = "https://t.me/addstickers/cats";
         app.finding = Some(Finding {
@@ -10270,7 +10271,7 @@ mod tests {
         assert!(app.confirm.is_none());
         assert_eq!(
             app.status.as_deref(),
-            Some("tuigram can't open this kind of link")
+            Some("tellurium can't open this kind of link")
         );
     }
 
@@ -10464,7 +10465,7 @@ mod tests {
     #[test]
     fn a_download_finishing_while_you_type_waits_for_enter_instead_of_asking() {
         let mut app = test_app("busy");
-        let dir = std::env::temp_dir().join("tuigram-no-such-folder");
+        let dir = std::env::temp_dir().join("tellurium-no-such-folder");
         let downloaded = |app: &mut App, name: &str| {
             app.opening.insert(77);
             let path = dir.join(name).to_string_lossy().into_owned();
@@ -11329,7 +11330,7 @@ mod tests {
         app.focus = Focus::Messages;
         let (chat_id, id) = photo_message(&mut app);
         press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
-        let file = std::env::temp_dir().join("tuigram-test-viewer-paste.txt");
+        let file = std::env::temp_dir().join("tellurium-test-viewer-paste.txt");
         std::fs::write(&file, b"notes").unwrap();
         app.on_terminal_event(Event::Paste(file.to_string_lossy().into_owned()));
         assert_eq!(
@@ -11356,7 +11357,7 @@ mod tests {
         app.focus = Focus::Messages;
         let chat_id = app.open.as_ref().unwrap().chat_id;
         let id = plain_message(&mut app);
-        let file = std::env::temp_dir().join("tuigram-test-popup-paste.txt");
+        let file = std::env::temp_dir().join("tellurium-test-popup-paste.txt");
         std::fs::write(&file, b"notes").unwrap();
         for popup in 0..3 {
             match popup {
@@ -11480,7 +11481,7 @@ mod tests {
             hash: "0123456789abcdef0123456789abcdef".into(),
         });
         app.keys_source = Some(KeySource::Saved);
-        // tuigram's own words, quoting a name that was typed.
+        // tellurium's own words, quoting a name that was typed.
         app.on_tg(TgEvent::Error(
             "Nobody on Telegram is called @API_ID_bot".into(),
         ));
@@ -11693,7 +11694,7 @@ mod tests {
         app.terminal_focused = true;
 
         app.player.play(chat_id, id, 30, true);
-        let path = std::env::temp_dir().join("tuigram-test-voice-download.ogg");
+        let path = std::env::temp_dir().join("tellurium-test-voice-download.ogg");
         std::fs::write(&path, b"<html>").unwrap();
         app.on_tg(TgEvent::Downloaded {
             file_id: 30,
@@ -12087,7 +12088,7 @@ mod tests {
         let rows = screen(&mut app);
         assert!(rows.iter().any(|r| r.contains("Members (3)")), "{rows:#?}");
         // Files dropped on it would leave Insert mode under it.
-        let file = std::env::temp_dir().join("tuigram-test-info-drop.txt");
+        let file = std::env::temp_dir().join("tellurium-test-info-drop.txt");
         std::fs::write(&file, "notes").unwrap();
         app.on_terminal_event(Event::Paste(file.display().to_string()));
         assert!(app.focus == Focus::Messages, "not Insert mode");

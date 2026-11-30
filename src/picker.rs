@@ -187,7 +187,7 @@ fn search_text(query: &str) -> &str {
 }
 
 /// Whether a link goes to Telegram (`t.me`, `telegram.me`, `telegram.dog`,
-/// or a `username.t.me`), judged by its real host, so tuigram can open it.
+/// or a `username.t.me`), judged by its real host, so tellurium can open it.
 pub fn telegram_link(url: &str) -> bool {
     link_host(url).is_some_and(|host| {
         ["t.me", "telegram.me", "telegram.dog"].contains(&host.as_str()) || host.ends_with(".t.me")

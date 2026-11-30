@@ -29,13 +29,13 @@ const PHOTO_ROWS: u16 = 2;
 /// room for titles.
 const MIN_WIDTH_FOR_PHOTOS: u16 = 24;
 
-/// tuigram's mark, so it's told from its sister apps at a glance:
+/// tellurium's mark, so it's told from its sister apps at a glance:
 /// Telegram's logo in its blue, then the name. With a Nerd Font
 /// (`Colors.pills`) it's the font's Telegram icon, the paper plane cut out
 /// of a circle; other fonts have none, so an arrowhead.
 const TELEGRAM: &str = "\u{f2c6}";
 const ARROWHEAD: &str = "➤";
-const NAME: &str = " tuigram ";
+const NAME: &str = " tellurium ";
 
 /// The chat list's title after the logo: the mark and the name where the
 /// border has room for them and the whole title, the mark alone where the
@@ -502,7 +502,7 @@ mod tests {
             (row, mark)
         };
         let (row, mark) = top(40);
-        assert!(row.contains("╭ ➤ tuigram · Chats (1)"), "{row}");
+        assert!(row.contains("╭ ➤ tellurium · Chats (1)"), "{row}");
         assert_eq!(
             mark,
             Some((colors.logo, ratatui::style::Color::Reset)),
@@ -523,7 +523,7 @@ mod tests {
         };
         let line = with_logo("Chats (1) ".into(), 40, &nerd);
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert_eq!(text, " \u{f2c6} tuigram · Chats (1) ");
+        assert_eq!(text, " \u{f2c6} tellurium · Chats (1) ");
         assert_eq!(line.spans[1].style.fg, Some(nerd.logo));
         assert_eq!(line.spans[1].style.bg, None);
     }

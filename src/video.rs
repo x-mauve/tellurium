@@ -161,7 +161,7 @@ impl Run {
 }
 
 /// Pepper's player, pepper-play, on one video, driven over a socket pair
-/// only it and tuigram hold (its fd 3). It quits once the video played or
+/// only it and tellurium hold (its fd 3). It quits once the video played or
 /// the socket closes.
 #[cfg(unix)]
 struct PepperPlayer {
@@ -282,7 +282,7 @@ impl Drop for Player {
         self.stop.store(true, Relaxed);
         let _ = self.ffmpeg.kill();
         // Reaped too: killed or finished, a child whose exit no one waits
-        // for stays a zombie until tuigram itself exits.
+        // for stays a zombie until tellurium itself exits.
         let _ = self.ffmpeg.wait();
         if let Some(audio) = &mut self.audio {
             let _ = audio.kill();
@@ -643,7 +643,7 @@ fn spawn_frames(
     tag: u8,
     tx: UnboundedSender<VideoEvent>,
 ) -> Result<Player> {
-    let dir = crate::config::new_private_dir(&frames_parent(), "tuigram-video")?;
+    let dir = crate::config::new_private_dir(&frames_parent(), "tellurium-video")?;
     // Always that square: the frame's size never changes, so the reader can
     // count bytes.
     let filter = format!("fps={FPS},{}", round_graph(round));
@@ -1773,7 +1773,7 @@ mod tests {
 
     #[test]
     fn frames_go_into_the_players_own_folder_tagged_with_its_run() {
-        let dir = crate::config::new_private_dir(&std::env::temp_dir(), "tuigram-test").unwrap();
+        let dir = crate::config::new_private_dir(&std::env::temp_dir(), "tellurium-test").unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         // Two frames of 2 × 2 pixels, then the end.
         let pipe = [255u8; 2 * 2 * 4 * 2];

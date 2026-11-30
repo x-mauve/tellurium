@@ -59,10 +59,10 @@ async fn main() -> Result<()> {
         None => {}
         Some("-h" | "--help") => return print(&help()?),
         Some("-V" | "--version") => {
-            return print(&format!("tuigram {}\n", env!("CARGO_PKG_VERSION")));
+            return print(&format!("tellurium {}\n", env!("CARGO_PKG_VERSION")));
         }
         Some("--demo") => return demo::run().await,
-        Some(other) => anyhow::bail!("unknown argument {other:?}; see tuigram --help"),
+        Some(other) => anyhow::bail!("unknown argument {other:?}; see tellurium --help"),
     }
 
     // Load config and start TDLib before taking over the terminal, so setup
@@ -78,7 +78,7 @@ async fn main() -> Result<()> {
     let tg = tg::Tg::start(config, tx).await?;
 
     let mut terminal = term::init();
-    // The title shows unread chats while tuigram runs, then goes back.
+    // The title shows unread chats while tellurium runs, then goes back.
     notify::send(notify::SAVE_TITLE);
     notify::send(&notify::title(0));
     // A panic, on any thread but an image decoder's or the voice player's
@@ -105,7 +105,7 @@ async fn main() -> Result<()> {
         tmux::restore();
         let _ = writeln!(
             std::io::stderr(),
-            "tuigram crashed: {}",
+            "tellurium crashed: {}",
             text::clean(&info.to_string())
         );
         tg::offline_now();
@@ -175,7 +175,7 @@ async fn main() -> Result<()> {
         DisableMouseCapture
     );
     notify::send(notify::RESTORE_TITLE);
-    // The terminal may be gone already (its window closed with tuigram in
+    // The terminal may be gone already (its window closed with tellurium in
     // it): restoring then fails, and ratatui's `restore()` would panic
     // printing that.
     let _ = ratatui::try_restore();
@@ -183,7 +183,7 @@ async fn main() -> Result<()> {
     result
 }
 
-/// Writes to stdout. A reader that stops early (`tuigram --help | head -1`,
+/// Writes to stdout. A reader that stops early (`tellurium --help | head -1`,
 /// `grep -q`) is fine, where `println!` would panic on the closed pipe.
 fn print(text: &str) -> Result<()> {
     match stdout().lock().write_all(text.as_bytes()) {
@@ -195,19 +195,19 @@ fn print(text: &str) -> Result<()> {
 fn help() -> Result<String> {
     // CI checks for this wording to make sure release binaries have the key.
     let keys = if config::built_in_keys().is_some() {
-        "This build comes with tuigram's own API key, so you only need to log in.
+        "This build comes with tellurium's own API key, so you only need to log in.
 To use your own key instead, set TG_API_ID and TG_API_HASH."
     } else {
-        "This build has no API key: on first run, tuigram asks for your Telegram
+        "This build has no API key: on first run, tellurium asks for your Telegram
 API ID and hash, which you get once at https://my.telegram.org (API
 development tools). Or install the ready-made app, which has one:
-  cargo binstall tuigram-cli"
+  cargo binstall tellurium"
     };
     Ok(format!(
-        "tuigram {version}
+        "tellurium {version}
 Telegram in your terminal, with vim-style keys.
 
-Usage: tuigram [-h | --help] [-V | --version] [--demo]
+Usage: tellurium [-h | --help] [-V | --version] [--demo]
 
 Inside the app, the status bar lists the keys for wherever you are;
 press ? for settings and q to quit.

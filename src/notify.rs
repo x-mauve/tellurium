@@ -20,7 +20,7 @@ use crate::text;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Notifications {
-    /// Picked from the terminal tuigram runs in.
+    /// Picked from the terminal tellurium runs in.
     #[default]
     Auto,
     Off,
@@ -116,12 +116,12 @@ pub fn escape(method: Notifications, alert: &Alert, id: u64, tmux: bool) -> Opti
     })
 }
 
-/// Sets the window title: "(3) tuigram" with three unmuted chats unread.
+/// Sets the window title: "(3) tellurium" with three unmuted chats unread.
 pub fn title(unread_chats: i32) -> String {
     if unread_chats > 0 {
-        format!("\x1b]2;({unread_chats}) tuigram\x07")
+        format!("\x1b]2;({unread_chats}) tellurium\x07")
     } else {
-        "\x1b]2;tuigram\x07".into()
+        "\x1b]2;tellurium\x07".into()
     }
 }
 
@@ -135,7 +135,7 @@ pub fn send(code: &str) {
 /// Saves the window title, for [`RESTORE_TITLE`] at exit.
 pub const SAVE_TITLE: &str = "\x1b[22;0t";
 /// Puts back the title [`SAVE_TITLE`] saved. Terminals that can't clear it
-/// instead, so it doesn't stay "tuigram".
+/// instead, so it doesn't stay "tellurium".
 pub const RESTORE_TITLE: &str = "\x1b]2;\x07\x1b[23;0t";
 
 /// At most `max` characters of `text`, ending with `…` if cut.
@@ -194,7 +194,7 @@ impl Notifier {
         self.pending.retain(|n| !ids.contains(&n.id));
     }
 
-    /// Drops what's waiting, e.g. when the user comes back to tuigram.
+    /// Drops what's waiting, e.g. when the user comes back to tellurium.
     pub fn clear(&mut self) {
         self.pending.clear();
     }

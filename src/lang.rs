@@ -1,5 +1,5 @@
 //! Interface languages: English, Russian and Vietnamese (`Settings.language`,
-//! picked in `?`). Every word tuigram itself shows is written in English where
+//! picked in `?`). Every word tellurium itself shows is written in English where
 //! it's used, through [`t`], [`f`] or [`n`], and each other language has a
 //! table of its own keyed by that English (`ru.rs`, `vi.rs`); a word a table
 //! lacks shows in English. `tests::every_word_has_its_translation` checks the
@@ -13,7 +13,7 @@ use chrono::{Datelike, Weekday};
 mod ru;
 mod vi;
 
-/// A language tuigram speaks.
+/// A language tellurium speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     En,

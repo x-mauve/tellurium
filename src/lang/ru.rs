@@ -37,9 +37,9 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
             "Ключ появится, когда {with} примет секретный чат"
         }
         "This ends the session on Telegram and deletes what" => {
-            "Сеанс в Telegram завершится, а всё, что tuigram"
+            "Сеанс в Telegram завершится, а всё, что tellurium"
         }
-        "tuigram keeps on this computer. Logging in again" => {
+        "tellurium keeps on this computer. Logging in again" => {
             "хранит на этом компьютере, удалится. Для нового входа"
         }
         "takes a code, and your password if you have one." => {
@@ -57,7 +57,7 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "The link still has {mask} for the hidden password or secret: write it out" => {
             "В ссылке всё ещё {mask} вместо скрытого пароля или секрета: впишите его"
         }
-        "tuigram would stop using {what}." => "tuigram перестанет использовать {what}.",
+        "tellurium would stop using {what}." => "tellurium перестанет использовать {what}.",
         "open" => "открыть",
         "edit" => "изменить",
         "join" => "вступить",
@@ -128,7 +128,7 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "Video message downloaded: Space plays it" => {
             "Видеосообщение скачано: Space воспроизводит его"
         }
-        "tuigram can't open this kind of link" => "tuigram не открывает такие ссылки",
+        "tellurium can't open this kind of link" => "tellurium не открывает такие ссылки",
         "to" => "в чат",
         "Forwarded" => "Переслано",
         "Joined" => "Вы вступили",
@@ -150,8 +150,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "Telegram rejected TG_API_ID / TG_API_HASH." => {
             "Telegram отклонил TG_API_ID / TG_API_HASH."
         }
-        "Telegram rejected tuigram's built-in key. Use your own." => {
-            "Telegram отклонил встроенный ключ tuigram. Используйте свой."
+        "Telegram rejected tellurium's built-in key. Use your own." => {
+            "Telegram отклонил встроенный ключ tellurium. Используйте свой."
         }
         "Telegram rejected that API ID and hash." => "Telegram отклонил этот API ID и hash.",
         "Telegram rejected the API key; can't forget it: " => {
@@ -216,8 +216,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
             "Скачивание, чтобы показать в файловом менеджере…"
         }
         "No file in this message" => "В этом сообщении нет файла",
-        "tuigram can't show this only while it's open" => {
-            "tuigram не умеет показывать то, что видно только пока открыто"
+        "tellurium can't show this only while it's open" => {
+            "tellurium не умеет показывать то, что видно только пока открыто"
         }
         "Nothing to open in this message" => "В этом сообщении нечего открыть",
         "Telegram won't take this message again: `d` deletes it" => {
@@ -327,8 +327,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "These go as files already: only photos can go either way" => {
             "Они и так уйдут файлами: двумя способами можно отправить только фото"
         }
-        "Over SSH, tuigram plays no sound: it would play on the other computer" => {
-            "По SSH tuigram не воспроизводит звук: он зазвучал бы на другом компьютере"
+        "Over SSH, tellurium plays no sound: it would play on the other computer" => {
+            "По SSH tellurium не воспроизводит звук: он зазвучал бы на другом компьютере"
         }
         "Settings not saved: " => "Настройки не сохранены: ",
         "No folders yet: Telegram's apps can make them" => {
@@ -336,8 +336,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         }
         "the proxy in settings.toml" => "прокси из settings.toml",
         "TG_PROXY sets the proxy: change it there" => "Прокси задан в TG_PROXY: меняйте его там",
-        "No proxy: tuigram connects to Telegram directly" => {
-            "Прокси нет: tuigram подключается к Telegram напрямую"
+        "No proxy: tellurium connects to Telegram directly" => {
+            "Прокси нет: tellurium подключается к Telegram напрямую"
         }
         "the proxy" => "прокси",
         "Connect directly?" => "Подключаться напрямую?",
@@ -345,8 +345,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
             "Telegram увидит ваш IP-адрес, а ваша сеть — что вы пользуетесь Telegram."
         }
         "Proxy:         " => "Прокси:        ",
-        "tuigram would connect to Telegram through it. It sees your IP address and when you use Telegram, not your messages." => {
-            "tuigram будет подключаться к Telegram через него. Он видит ваш IP-адрес и когда вы пользуетесь Telegram, но не ваши сообщения."
+        "tellurium would connect to Telegram through it. It sees your IP address and when you use Telegram, not your messages." => {
+            "tellurium будет подключаться к Telegram через него. Он видит ваш IP-адрес и когда вы пользуетесь Telegram, но не ваши сообщения."
         }
         "It can also put a channel it promotes in your chat list, marked \"proxy sponsor\"." => {
             "Он также может добавить в список чатов продвигаемый им канал с пометкой «спонсор прокси»."
@@ -386,7 +386,7 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "Opens {host} in your browser, asking first" => {
             "Открывает {host} в браузере, сначала спросив"
         }
-        "Opens {url} in tuigram" => "Открывает {url} в tuigram",
+        "Opens {url} in tellurium" => "Открывает {url} в tellurium",
         "Opens your chat with {name}" => "Открывает ваш чат с пользователем: {name}",
         "Copies" => "Копирует",
         "Sends as you" => "Отправляет от вашего имени",
@@ -639,8 +639,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         // settings.rs
         "cannot write" => "не удаётся записать",
         // sound.rs
-        "the sound device takes {format} samples, which tuigram can't make" => {
-            "звуковое устройство принимает сэмплы {format}, а tuigram таких не делает"
+        "the sound device takes {format} samples, which tellurium can't make" => {
+            "звуковое устройство принимает сэмплы {format}, а tellurium таких не делает"
         }
         "the sound device can't be used" => "не удаётся использовать звуковое устройство",
         "the sound device stopped" => "звуковое устройство остановилось",
@@ -652,8 +652,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "the sound device can't be opened" => "не удаётся открыть звуковое устройство",
         "error" => "ошибка",
         "the sound device didn't start again" => "звуковое устройство не запустилось снова",
-        "tuigram can't play sound on this system yet" => {
-            "tuigram пока не умеет воспроизводить звук в этой системе"
+        "tellurium can't play sound on this system yet" => {
+            "tellurium пока не умеет воспроизводить звук в этой системе"
         }
         // stickers.rs
         "Recent" => "Недавние",
@@ -974,8 +974,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "{a} and {b} are {doing}…" => "{a} и {b} {doing}…",
         "Telegram sent a code {sent_via}." => "Telegram отправил код {sent_via}.",
         "Can't use {from}" => "Не удаётся использовать {from}",
-        "{why}. Fix it, then start tuigram again. Until then it doesn't connect, rather than connect without the proxy." => {
-            "{why}. Исправьте это и запустите tuigram снова. До тех пор он не подключается, чтобы не подключиться без прокси."
+        "{why}. Fix it, then start tellurium again. Until then it doesn't connect, rather than connect without the proxy." => {
+            "{why}. Исправьте это и запустите tellurium снова. До тех пор он не подключается, чтобы не подключиться без прокси."
         }
         "In Telegram on your phone: Settings → Devices → Link Desktop Device, then point the camera at this code." => {
             "В Telegram на телефоне: Настройки → Устройства → Подключить устройство, затем наведите камеру на этот код."
@@ -993,8 +993,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "Then you can log in again, as yourself or someone else." => {
             "Затем можно войти снова: в свой аккаунт или в другой."
         }
-        "Builds from source have no API key. Get yours once at my.telegram.org → API development tools (any app name), then paste api_id.\nOr skip it all: cargo binstall tuigram-cli" => {
-            "У сборок из исходников нет ключа API. Получите свой один раз на my.telegram.org → API development tools (название приложения любое), затем вставьте api_id.\nИли без всего этого: cargo binstall tuigram-cli"
+        "Builds from source have no API key. Get yours once at my.telegram.org → API development tools (any app name), then paste api_id.\nOr skip it all: cargo binstall tellurium" => {
+            "У сборок из исходников нет ключа API. Получите свой один раз на my.telegram.org → API development tools (название приложения любое), затем вставьте api_id.\nИли без всего этого: cargo binstall tellurium"
         }
         "Get your own API ID and hash once at my.telegram.org → API development tools (any app name), then paste api_id." => {
             "Получите свои API ID и hash один раз на my.telegram.org → API development tools (название приложения любое), затем вставьте api_id."
@@ -1023,8 +1023,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
             "Откройте эту ссылку на устройстве, где вы вошли:"
         }
         "Can't log in here" => "Здесь войти не удаётся",
-        "Blocked here? See TG_PROXY in tuigram --help" => {
-            "Заблокировано? См. TG_PROXY в tuigram --help"
+        "Blocked here? See TG_PROXY in tellurium --help" => {
+            "Заблокировано? См. TG_PROXY в tellurium --help"
         }
         "Sending…" => "Отправка…",
         "`Enter` submit · `Tab` QR code · `Ctrl-c` quit" => {
@@ -1080,8 +1080,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         }
         " Language" => " Язык",
         " Notifications" => " Уведомления",
-        "New messages, while tuigram is in the background" => {
-            "Новые сообщения, когда tuigram в фоне"
+        "New messages, while tellurium is in the background" => {
+            "Новые сообщения, когда tellurium в фоне"
         }
         " Chat list" => " Список чатов",
         "A gap between chats" => "Промежуток между чатами",
@@ -1115,7 +1115,7 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         " Not played over SSH: it would play on the other computer" => {
             " По SSH не воспроизводится: зазвучал бы на другом компьютере"
         }
-        "Also while tuigram's window is focused" => "Также когда окно tuigram в фокусе",
+        "Also while tellurium's window is focused" => "Также когда окно tellurium в фокусе",
         "None" => "Нет",
         " Your own sounds, WAV or Ogg Opus, go in" => " Свои звуки, WAV или Ogg Opus, кладутся в",
         " Theme" => " Тема",

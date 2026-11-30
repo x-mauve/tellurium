@@ -62,7 +62,7 @@ pub struct Clipboard {
     /// Kept for the whole run: on Linux, what was copied stays on the
     /// clipboard only while the program that copied it holds on to it.
     system: Option<arboard::Clipboard>,
-    /// tuigram runs on another computer, reached over SSH: the system
+    /// tellurium runs on another computer, reached over SSH: the system
     /// clipboard there isn't the user's.
     pub remote: bool,
     tx: UnboundedSender<ClipboardEvent>,
@@ -230,9 +230,9 @@ fn new_file(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 /// Removes pasted images older than [`OUTBOX_KEEP`]. Errors don't matter:
-/// it's tried again on the next start. Only files named as tuigram names
+/// it's tried again on the next start. Only files named as tellurium names
 /// them go: the data folder can be set from a `.env` file, so this folder
-/// might not be tuigram's own.
+/// might not be tellurium's own.
 pub fn clean_outbox(outbox: &Path) {
     let Ok(entries) = std::fs::read_dir(outbox) else {
         return;
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn pasted_images_are_saved_as_png() {
         let outbox =
-            std::env::temp_dir().join(format!("tuigram-test-outbox-{}", std::process::id()));
+            std::env::temp_dir().join(format!("tellurium-test-outbox-{}", std::process::id()));
         let path = save_image(RgbaImage::new(30, 20), &outbox).unwrap();
         assert_eq!(path.extension().unwrap(), "png");
         assert_eq!(image::image_dimensions(&path).unwrap(), (30, 20));
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn only_old_pasted_images_are_cleaned_out() {
         let outbox =
-            std::env::temp_dir().join(format!("tuigram-test-clean-{}", std::process::id()));
+            std::env::temp_dir().join(format!("tellurium-test-clean-{}", std::process::id()));
         std::fs::create_dir_all(&outbox).unwrap();
         let old = SystemTime::now() - OUTBOX_KEEP - Duration::from_secs(60);
         let file = |name: &str| {
@@ -313,7 +313,7 @@ mod tests {
         let lookalike = file("pasted-notes.png");
         clean_outbox(&outbox);
         assert!(!png.exists() && !jpeg.exists());
-        assert!(other.exists() && lookalike.exists(), "not tuigram's");
+        assert!(other.exists() && lookalike.exists(), "not tellurium's");
         std::fs::remove_dir_all(&outbox).unwrap();
     }
 }

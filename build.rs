@@ -10,15 +10,15 @@ fn main() {
     write_built_in_keys();
 }
 
-/// Writes the API key from `TUIGRAM_API_ID` / `TUIGRAM_API_HASH` (set by CI
+/// Writes the API key from `TELLURIUM_API_ID` / `TELLURIUM_API_HASH` (set by CI
 /// for release builds) to `$OUT_DIR/built_in_keys.rs`, XORed with a mask that
 /// is new every build. Anyone with the binary can still recover the key, but
 /// it never appears as plain text for scanners looking for API hashes.
 fn write_built_in_keys() {
-    println!("cargo:rerun-if-env-changed=TUIGRAM_API_ID");
-    println!("cargo:rerun-if-env-changed=TUIGRAM_API_HASH");
+    println!("cargo:rerun-if-env-changed=TELLURIUM_API_ID");
+    println!("cargo:rerun-if-env-changed=TELLURIUM_API_HASH");
     let var = |name| std::env::var(name).unwrap_or_default().trim().to_string();
-    let (id, hash) = (var("TUIGRAM_API_ID"), var("TUIGRAM_API_HASH"));
+    let (id, hash) = (var("TELLURIUM_API_ID"), var("TELLURIUM_API_HASH"));
     let code = match (id.is_empty(), hash.is_empty()) {
         (true, true) => "const BUILT_IN_KEYS: Option<(&[u8], &[u8])> = None;\n".to_string(),
         (false, false) => {
@@ -28,7 +28,7 @@ fn write_built_in_keys() {
             let valid_hash = hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit());
             assert!(
                 valid_id && valid_hash,
-                "TUIGRAM_API_ID must be a number and TUIGRAM_API_HASH 32 hex digits"
+                "TELLURIUM_API_ID must be a number and TELLURIUM_API_HASH 32 hex digits"
             );
             let plain = format!("{id}:{hash}");
             let mask = random_bytes(plain.len());
@@ -37,7 +37,7 @@ fn write_built_in_keys() {
                 "const BUILT_IN_KEYS: Option<(&[u8], &[u8])> = Some((&{masked:?}, &{mask:?}));\n"
             )
         }
-        _ => panic!("set both TUIGRAM_API_ID and TUIGRAM_API_HASH, or neither"),
+        _ => panic!("set both TELLURIUM_API_ID and TELLURIUM_API_HASH, or neither"),
     };
     let out = std::env::var("OUT_DIR").unwrap();
     std::fs::write(Path::new(&out).join("built_in_keys.rs"), code).unwrap();

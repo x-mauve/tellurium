@@ -1,5 +1,5 @@
 //! Voice messages: the waveform their bubble draws, and playing them in
-//! tuigram itself. Telegram's are Opus in an Ogg file, decoded here in Rust
+//! tellurium itself. Telegram's are Opus in an Ogg file, decoded here in Rust
 //! on a thread of their own; the file is never handed to another app, so
 //! one that self-destructs once played can be played too.
 
@@ -58,7 +58,7 @@ pub struct Voice {
     pub duration: i32,
     /// Its loudness along the way, each 0–31.
     pub levels: Vec<u8>,
-    /// Opus in an Ogg file, which tuigram plays. Telegram also takes MP3
+    /// Opus in an Ogg file, which tellurium plays. Telegram also takes MP3
     /// and M4A, which open in another app, as other audio does.
     pub ogg: bool,
     /// Played: by you, or for your own, by someone it was sent to.
@@ -362,7 +362,7 @@ impl Player {
                     let _ = tx.send(VoiceEvent { ticket, happened });
                 };
                 // Another user's file: a panic decoding it ends this
-                // playback, not tuigram.
+                // playback, not tellurium.
                 let result = crate::images::contained(|| {
                     Ok(play(&path, &shared, output, &mut || {
                         send(Happened::Started)
@@ -610,7 +610,7 @@ struct Packet {
 /// The packets of an Ogg file's first stream (RFC 3533), read page by page.
 /// Pages of other streams are passed over, and a packet is never more than
 /// [`MAX_PACKET`], so what a file holds can't make this hold much. Page
-/// checksums aren't checked: someone making a file to break tuigram would
+/// checksums aren't checked: someone making a file to break tellurium would
 /// write right ones.
 struct OggPackets<R: Read> {
     reader: R,
@@ -962,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_file_ends_playback_without_taking_tuigram_down() {
+    fn a_damaged_file_ends_playback_without_taking_tellurium_down() {
         // Cut short anywhere: an error, or less sound.
         for cut in (0..TONE.len()).step_by(101) {
             let _ = decode_all(&TONE[..cut]);
@@ -1024,7 +1024,7 @@ mod tests {
     }
 
     fn fixture(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("tuigram-test-{name}.ogg"));
+        let path = std::env::temp_dir().join(format!("tellurium-test-{name}.ogg"));
         std::fs::write(&path, TONE).unwrap();
         path
     }
@@ -1059,7 +1059,7 @@ mod tests {
     fn a_file_that_isnt_a_voice_message_says_why() {
         let (mut player, mut rx) = player();
         player.play(1, 10, 99, true);
-        let path = std::env::temp_dir().join("tuigram-test-not-voice.ogg");
+        let path = std::env::temp_dir().join("tellurium-test-not-voice.ogg");
         std::fs::write(&path, b"<html>").unwrap();
         player.start(path);
         let failed = player.on_event(rx.blocking_recv().unwrap()).unwrap();

@@ -26,7 +26,7 @@ pub struct Settings {
     /// a box for them, so it's off unless asked for.
     pub nerd_font: bool,
     /// Short animations: lights drawing the border of the pane with the
-    /// keys when tuigram's window gets focus, popups fading in, new messages
+    /// keys when tellurium's window gets focus, popups fading in, new messages
     /// glowing as they come, and the toast sliding in and out.
     pub animations: bool,
     /// Chats highlighted with `H`, by id.
@@ -34,11 +34,11 @@ pub struct Settings {
     /// How new messages are announced: "auto" picks what the terminal
     /// supports; also "off", "bell", "osc9", "osc777" or "osc99".
     pub notifications: Notifications,
-    /// The sound tuigram plays for them, by name: a built-in one, or a file
+    /// The sound tellurium plays for them, by name: a built-in one, or a file
     /// in the sounds folder without its extension. None if not set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notification_sound: Option<String>,
-    /// The sound plays while tuigram's window is focused too, for every
+    /// The sound plays while tellurium's window is focused too, for every
     /// message it would notify of if it weren't.
     pub sound_when_focused: bool,
     /// After sending a message, go back to Normal mode instead of staying in
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn missing_file_means_defaults_and_saving_round_trips() {
-        let dir = std::env::temp_dir().join(format!("tuigram-settings-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = path(&dir);
         let _ = std::fs::remove_file(&file);

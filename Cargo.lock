@@ -3700,6 +3700,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d792369bc9984e0a469c0acff4dea61f3bc63c4a6a4a70005e109ba899d7762"
 
 [[package]]
+name = "tellurium"
+version = "1.9.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "base64 0.23.1",
+ "chrono",
+ "cpal",
+ "crossterm",
+ "dirs 7.0.0",
+ "dotenvy",
+ "emojis",
+ "futures",
+ "image",
+ "libc",
+ "open",
+ "qrcode",
+ "ratatui",
+ "ratatui-image",
+ "ratatui-textarea",
+ "rqrr",
+ "serde",
+ "serde_json",
+ "tdlib-rs",
+ "textwrap",
+ "tokio",
+ "toml",
+ "unicode-width",
+]
+
+[[package]]
 name = "termina"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3978,37 +4009,6 @@ dependencies = [
  "memchr",
  "nom 8.0.0",
  "petgraph",
-]
-
-[[package]]
-name = "tuigram-cli"
-version = "1.9.0"
-dependencies = [
- "anyhow",
- "arboard",
- "base64 0.23.1",
- "chrono",
- "cpal",
- "crossterm",
- "dirs 7.0.0",
- "dotenvy",
- "emojis",
- "futures",
- "image",
- "libc",
- "open",
- "qrcode",
- "ratatui",
- "ratatui-image",
- "ratatui-textarea",
- "rqrr",
- "serde",
- "serde_json",
- "tdlib-rs",
- "textwrap",
- "tokio",
- "toml",
- "unicode-width",
 ]
 
 [[package]]

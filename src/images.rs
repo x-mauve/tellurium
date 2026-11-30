@@ -244,7 +244,7 @@ fn encode(
 
 /// Where numbers for kitty's images start: at random, as the picker's own
 /// are, since every program drawing in the terminal's window shares them
-/// (two tuigrams in panes of one tmux), and one's deletions mustn't take
+/// (two telluriums in panes of one tmux), and one's deletions mustn't take
 /// the other's pictures.
 fn kitty_id_base() -> u32 {
     use std::hash::{BuildHasher, RandomState};
@@ -873,7 +873,7 @@ impl Images {
         self.ready.clear();
     }
 
-    /// Drops every encoded image, chat photos too, as tuigram quits: a
+    /// Drops every encoded image, chat photos too, as tellurium quits: a
     /// terminal speaking kitty's protocol would keep them after it's gone.
     pub fn drop_all(&mut self) {
         self.ready.clear();
@@ -1343,7 +1343,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_photo_about_to_be_sent_is_read_from_its_file_not_downloaded() {
-        let dir = std::env::temp_dir().join(format!("tuigram-local-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-local-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("cat.png");
         std::fs::write(&path, png(80, 60)).unwrap();
@@ -1361,7 +1361,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_file_named_as_another_format_decodes_and_says_how_big_it_is() {
-        let dir = std::env::temp_dir().join(format!("tuigram-misnamed-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-misnamed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // A PNG its sender named .jpg.
         let path = dir.join("photo.jpg");
@@ -1627,7 +1627,7 @@ mod tests {
 
     impl TempDir {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("tuigram-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("tellurium-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)

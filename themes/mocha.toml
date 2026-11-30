@@ -1,14 +1,14 @@
-# Catppuccin Mocha, tuigram's default theme: https://catppuccin.com/palette
+# Catppuccin Mocha, tellurium's default theme: https://catppuccin.com/palette
 #
-# To make your own theme, copy this file into the themes folder in tuigram's
-# data folder (`tuigram --help` prints where that is) under a new name, such
+# To make your own theme, copy this file into the themes folder in tellurium's
+# data folder (`tellurium --help` prints where that is) under a new name, such
 # as my-theme.toml, change the colors, and pick it in the ? popup. To change
 # just a few colors, start the file with `inherits = "mocha"` (or another
 # theme's name) and list only those.
 
 name = "Catppuccin Mocha"
 
-# Sixteen colors make a whole theme; every other color tuigram paints is
+# Sixteen colors make a whole theme; every other color tellurium paints is
 # worked out from them. Colors are "#rrggbb".
 [palette]
 bg = "#1e1e2e"       # the background

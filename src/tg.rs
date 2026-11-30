@@ -248,7 +248,7 @@ pub enum Missed {
     Said(String),
     /// Nothing more to say: an invite asks to join instead.
     Quiet,
-    /// A link tuigram doesn't open itself (a sticker set, a bot's start
+    /// A link tellurium doesn't open itself (a sticker set, a bot's start
     /// link…), which a browser can.
     Elsewhere,
 }
@@ -391,7 +391,7 @@ const OPENSSL_INIT_NO_LOAD_CONFIG: u64 = 0x80;
 /// Keeps the OpenSSL inside TDLib from reading a configuration file. By
 /// default it reads `openssl.cnf` from a folder fixed when TDLib was built,
 /// which on some systems another account can create, and that file can load
-/// code into tuigram, next to your session. OpenSSL sets itself up once, so
+/// code into tellurium, next to your session. OpenSSL sets itself up once, so
 /// this must come before TDLib uses it.
 fn no_openssl_config() -> Result<()> {
     // SAFETY: a plain call into the linked libcrypto with no settings; it
@@ -888,7 +888,7 @@ impl Tg {
     /// a page of up to `limit` from where the last page left off (`from`,
     /// or in a `secret` chat maybe `offset`; nothing for the newest);
     /// `query` is the search as typed, to match the answer. TDLib looks up
-    /// a username tuigram doesn't know, and the first page of a `before:`
+    /// a username tellurium doesn't know, and the first page of a `before:`
     /// search starts at that day.
     #[allow(clippy::too_many_arguments)]
     pub fn search_messages(
@@ -2494,8 +2494,8 @@ enum ProxyStep {
 }
 
 /// The step to connect through `wanted`, or directly, given TDLib's
-/// proxies, and the proxies to remove after it. The database is tuigram's
-/// own, so tuigram added them all, and one that isn't used only keeps an
+/// proxies, and the proxies to remove after it. The database is tellurium's
+/// own, so tellurium added them all, and one that isn't used only keeps an
 /// old password there. They go after the step, never before: removing the
 /// one in use would connect directly until the new one is on.
 fn proxy_steps(

@@ -36,9 +36,9 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
             "Khóa sẽ được tạo khi {with} chấp nhận cuộc trò chuyện bí mật"
         }
         "This ends the session on Telegram and deletes what" => {
-            "Phiên trên Telegram sẽ kết thúc và mọi thứ tuigram"
+            "Phiên trên Telegram sẽ kết thúc và mọi thứ tellurium"
         }
-        "tuigram keeps on this computer. Logging in again" => {
+        "tellurium keeps on this computer. Logging in again" => {
             "lưu trên máy tính này sẽ bị xóa. Đăng nhập lại"
         }
         "takes a code, and your password if you have one." => "cần mã, và mật khẩu nếu bạn có đặt.",
@@ -54,7 +54,7 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "The link still has {mask} for the hidden password or secret: write it out" => {
             "Liên kết vẫn còn {mask} thay cho mật khẩu hoặc khóa bí mật bị ẩn: hãy viết đầy đủ"
         }
-        "tuigram would stop using {what}." => "tuigram sẽ ngừng dùng {what}.",
+        "tellurium would stop using {what}." => "tellurium sẽ ngừng dùng {what}.",
         "open" => "mở",
         "edit" => "chỉnh sửa",
         "join" => "tham gia",
@@ -120,7 +120,7 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "Voice message downloaded: Enter plays it" => "Đã tải xuống tin nhắn thoại: Enter để phát",
         "Video message downloaded: Enter plays it" => "Đã tải xuống tin nhắn video: Enter để phát",
         "Video message downloaded: Space plays it" => "Đã tải xuống tin nhắn video: Space để phát",
-        "tuigram can't open this kind of link" => "tuigram không mở được loại liên kết này",
+        "tellurium can't open this kind of link" => "tellurium không mở được loại liên kết này",
         "to" => "tới",
         "Forwarded" => "Đã chuyển tiếp",
         "Joined" => "Đã tham gia",
@@ -142,8 +142,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "Telegram rejected TG_API_ID / TG_API_HASH." => {
             "Telegram đã từ chối TG_API_ID / TG_API_HASH."
         }
-        "Telegram rejected tuigram's built-in key. Use your own." => {
-            "Telegram đã từ chối khóa có sẵn của tuigram. Hãy dùng khóa của bạn."
+        "Telegram rejected tellurium's built-in key. Use your own." => {
+            "Telegram đã từ chối khóa có sẵn của tellurium. Hãy dùng khóa của bạn."
         }
         "Telegram rejected that API ID and hash." => "Telegram đã từ chối API ID và hash đó.",
         "Telegram rejected the API key; can't forget it: " => {
@@ -210,8 +210,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
             "Đang tải xuống để hiện trong trình quản lý tệp…"
         }
         "No file in this message" => "Tin nhắn này không có tệp",
-        "tuigram can't show this only while it's open" => {
-            "tuigram không hiển thị được nội dung chỉ hiện khi mở"
+        "tellurium can't show this only while it's open" => {
+            "tellurium không hiển thị được nội dung chỉ hiện khi mở"
         }
         "Nothing to open in this message" => "Tin nhắn này không có gì để mở",
         "Telegram won't take this message again: `d` deletes it" => {
@@ -311,8 +311,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "These go as files already: only photos can go either way" => {
             "Những tệp này vốn đã gửi dạng tệp: chỉ ảnh mới gửi được cả hai cách"
         }
-        "Over SSH, tuigram plays no sound: it would play on the other computer" => {
-            "Qua SSH, tuigram không phát âm thanh: âm thanh sẽ phát trên máy tính kia"
+        "Over SSH, tellurium plays no sound: it would play on the other computer" => {
+            "Qua SSH, tellurium không phát âm thanh: âm thanh sẽ phát trên máy tính kia"
         }
         "Settings not saved: " => "Chưa lưu được cài đặt: ",
         "No folders yet: Telegram's apps can make them" => {
@@ -320,8 +320,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         }
         "the proxy in settings.toml" => "proxy trong settings.toml",
         "TG_PROXY sets the proxy: change it there" => "Proxy do TG_PROXY đặt: hãy đổi ở đó",
-        "No proxy: tuigram connects to Telegram directly" => {
-            "Không có proxy: tuigram kết nối trực tiếp tới Telegram"
+        "No proxy: tellurium connects to Telegram directly" => {
+            "Không có proxy: tellurium kết nối trực tiếp tới Telegram"
         }
         "the proxy" => "proxy",
         "Connect directly?" => "Kết nối trực tiếp?",
@@ -329,8 +329,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
             "Telegram sẽ thấy địa chỉ IP của bạn, còn mạng của bạn sẽ thấy bạn dùng Telegram."
         }
         "Proxy:         " => "Proxy:         ",
-        "tuigram would connect to Telegram through it. It sees your IP address and when you use Telegram, not your messages." => {
-            "tuigram sẽ kết nối tới Telegram qua proxy này. Proxy thấy địa chỉ IP của bạn và lúc bạn dùng Telegram, nhưng không thấy tin nhắn."
+        "tellurium would connect to Telegram through it. It sees your IP address and when you use Telegram, not your messages." => {
+            "tellurium sẽ kết nối tới Telegram qua proxy này. Proxy thấy địa chỉ IP của bạn và lúc bạn dùng Telegram, nhưng không thấy tin nhắn."
         }
         "It can also put a channel it promotes in your chat list, marked \"proxy sponsor\"." => {
             "Proxy cũng có thể đưa một kênh nó quảng bá vào danh sách trò chuyện, có ghi \"nhà tài trợ proxy\"."
@@ -367,7 +367,7 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
             "Nhấn \"{label}\": bot quyết định điều gì xảy ra"
         }
         "Opens {host} in your browser, asking first" => "Mở {host} trong trình duyệt, có hỏi trước",
-        "Opens {url} in tuigram" => "Mở {url} trong tuigram",
+        "Opens {url} in tellurium" => "Mở {url} trong tellurium",
         "Opens your chat with {name}" => "Mở cuộc trò chuyện với {name}",
         "Copies" => "Sao chép",
         "Sends as you" => "Gửi dưới tên bạn",
@@ -587,8 +587,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         // settings.rs
         "cannot write" => "không thể ghi",
         // sound.rs
-        "the sound device takes {format} samples, which tuigram can't make" => {
-            "thiết bị âm thanh nhận mẫu {format}, loại mà tuigram không tạo được"
+        "the sound device takes {format} samples, which tellurium can't make" => {
+            "thiết bị âm thanh nhận mẫu {format}, loại mà tellurium không tạo được"
         }
         "the sound device can't be used" => "không dùng được thiết bị âm thanh",
         "the sound device stopped" => "thiết bị âm thanh đã dừng",
@@ -600,8 +600,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "the sound device can't be opened" => "không mở được thiết bị âm thanh",
         "error" => "lỗi",
         "the sound device didn't start again" => "thiết bị âm thanh không khởi động lại được",
-        "tuigram can't play sound on this system yet" => {
-            "tuigram chưa phát được âm thanh trên hệ thống này"
+        "tellurium can't play sound on this system yet" => {
+            "tellurium chưa phát được âm thanh trên hệ thống này"
         }
         // stickers.rs
         "Recent" => "Gần đây",
@@ -932,8 +932,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "{a} and {b} are {doing}…" => "{a} và {b} {doing}…",
         "Telegram sent a code {sent_via}." => "Telegram đã gửi mã {sent_via}.",
         "Can't use {from}" => "Không thể dùng {from}",
-        "{why}. Fix it, then start tuigram again. Until then it doesn't connect, rather than connect without the proxy." => {
-            "{why}. Hãy sửa lỗi rồi khởi động lại tuigram. Cho đến lúc đó, tuigram sẽ không kết nối, thay vì kết nối mà không qua proxy."
+        "{why}. Fix it, then start tellurium again. Until then it doesn't connect, rather than connect without the proxy." => {
+            "{why}. Hãy sửa lỗi rồi khởi động lại tellurium. Cho đến lúc đó, tellurium sẽ không kết nối, thay vì kết nối mà không qua proxy."
         }
         "In Telegram on your phone: Settings → Devices → Link Desktop Device, then point the camera at this code." => {
             "Trong Telegram trên điện thoại: Cài đặt → Thiết bị → Liên kết thiết bị máy tính, rồi hướng camera vào mã này."
@@ -951,8 +951,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "Then you can log in again, as yourself or someone else." => {
             "Sau đó bạn có thể đăng nhập lại, bằng tài khoản của mình hoặc của người khác."
         }
-        "Builds from source have no API key. Get yours once at my.telegram.org → API development tools (any app name), then paste api_id.\nOr skip it all: cargo binstall tuigram-cli" => {
-            "Bản dựng từ mã nguồn không có khóa API. Hãy lấy khóa một lần tại my.telegram.org → API development tools (tên ứng dụng tùy ý), rồi dán api_id.\nHoặc bỏ qua tất cả: cargo binstall tuigram-cli"
+        "Builds from source have no API key. Get yours once at my.telegram.org → API development tools (any app name), then paste api_id.\nOr skip it all: cargo binstall tellurium" => {
+            "Bản dựng từ mã nguồn không có khóa API. Hãy lấy khóa một lần tại my.telegram.org → API development tools (tên ứng dụng tùy ý), rồi dán api_id.\nHoặc bỏ qua tất cả: cargo binstall tellurium"
         }
         "Get your own API ID and hash once at my.telegram.org → API development tools (any app name), then paste api_id." => {
             "Hãy lấy API ID và hash của riêng bạn một lần tại my.telegram.org → API development tools (tên ứng dụng tùy ý), rồi dán api_id."
@@ -979,8 +979,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "Confirm on another device" => "Xác nhận trên thiết bị khác",
         "Open this link on a logged-in device:" => "Mở liên kết này trên thiết bị đã đăng nhập:",
         "Can't log in here" => "Không thể đăng nhập ở đây",
-        "Blocked here? See TG_PROXY in tuigram --help" => {
-            "Bị chặn ở đây? Xem TG_PROXY trong tuigram --help"
+        "Blocked here? See TG_PROXY in tellurium --help" => {
+            "Bị chặn ở đây? Xem TG_PROXY trong tellurium --help"
         }
         "Sending…" => "Đang gửi…",
         "`Enter` submit · `Tab` QR code · `Ctrl-c` quit" => {
@@ -1035,8 +1035,8 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
             " `Enter` hoặc `Space` thay đổi · `Tab` phím tắt · `Esc` đóng "
         }
         " Notifications" => " Thông báo",
-        "New messages, while tuigram is in the background" => {
-            "Tin nhắn mới, khi tuigram đang chạy nền"
+        "New messages, while tellurium is in the background" => {
+            "Tin nhắn mới, khi tellurium đang chạy nền"
         }
         " Chat list" => " Danh sách trò chuyện",
         "A gap between chats" => "Khoảng cách giữa các cuộc trò chuyện",
@@ -1060,13 +1060,13 @@ pub(super) fn text(en: &str) -> Option<&'static str> {
         "Wrap long lines onto the next row" => "Ngắt dòng dài xuống hàng tiếp theo",
         " Secret chats" => " Cuộc trò chuyện bí mật",
         "Take the ones others start here, not on your phone" => {
-            "Nhận các cuộc trò chuyện bí mật do những người khác khởi tạo bằng tuigram, thay vì trên điện thoại"
+            "Nhận các cuộc trò chuyện bí mật do những người khác khởi tạo bằng tellurium, thay vì trên điện thoại"
         }
         " Sound for new messages" => " Âm thanh tin nhắn mới",
         " Not played over SSH: it would play on the other computer" => {
             " Không phát qua SSH: âm thanh sẽ phát trên máy tính kia"
         }
-        "Also while tuigram's window is focused" => "Cả khi cửa sổ tuigram đang được chọn",
+        "Also while tellurium's window is focused" => "Cả khi cửa sổ tellurium đang được chọn",
         "None" => "Không có",
         " Your own sounds, WAV or Ogg Opus, go in" => {
             " Âm thanh riêng của bạn, WAV hoặc Ogg Opus, đặt trong"

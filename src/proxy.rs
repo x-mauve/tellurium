@@ -2,7 +2,7 @@
 //! HTTP, or one of Telegram's MTProto proxies. It's always given as a
 //! link: `proxy` in `settings.toml`, `TG_PROXY`, `:proxy`, or a proxy link
 //! in a message, which asks first. TDLib remembers proxies too, but the
-//! setting decides: without one, tuigram connects directly.
+//! setting decides: without one, tellurium connects directly.
 
 use tdlib_rs::enums::ProxyType;
 use tdlib_rs::types::{Proxy, ProxyTypeHttp, ProxyTypeMtproto, ProxyTypeSocks5};
@@ -88,7 +88,7 @@ fn telegram_proxy(kind: Kind, query: &str) -> Result<Proxy, String> {
     })
 }
 
-/// A link in a message that's one of Telegram's proxy links, which tuigram
+/// A link in a message that's one of Telegram's proxy links, which tellurium
 /// offers to use, rather than open in the browser.
 pub fn is_link(url: &str) -> bool {
     telegram_link(url, &url.to_ascii_lowercase()).is_some()

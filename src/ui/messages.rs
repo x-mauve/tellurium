@@ -1119,7 +1119,7 @@ fn unread_line(width: usize, colors: &Colors) -> Line<'static> {
     ])
 }
 
-/// A service message's sentence, wrapped: tuigram's own words muted, like a
+/// A service message's sentence, wrapped: tellurium's own words muted, like a
 /// date, and the names and titles people picked in colors of their own, so
 /// a name can't pass for a date or for something that happened.
 fn service_lines(parts: &[Part], width: usize, colors: &Colors) -> Vec<Line<'static>> {
@@ -1134,7 +1134,7 @@ fn service_lines(parts: &[Part], width: usize, colors: &Colors) -> Vec<Line<'sta
         };
         let start = text.len();
         // On one line, whatever the name: a line of its own would be
-        // drawn as one of tuigram's.
+        // drawn as one of tellurium's.
         text.push_str(&part.text().replace(['\n', '\t'], " "));
         styles.push((start..text.len(), style));
     }
@@ -4063,7 +4063,7 @@ mod tests {
             .expect("the sentence");
         let date = rows[y].find("Thu").unwrap() as u16;
         let words = rows[y].find("added").unwrap() as u16;
-        assert_eq!(buf[(words, y as u16)].fg, colors.muted, "tuigram's words");
+        assert_eq!(buf[(words, y as u16)].fg, colors.muted, "tellurium's words");
         assert_ne!(buf[(date, y as u16)].fg, colors.muted, "someone's name");
     }
 

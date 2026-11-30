@@ -1,4 +1,4 @@
-//! The one tmux setting tuigram's image library changes, put back on the way
+//! The one tmux setting tellurium's image library changes, put back on the way
 //! out. ratatui-image switches the pane's `allow-passthrough` on whenever it
 //! runs inside tmux, so images can reach the outer terminal. Left on, it
 //! would let anything printed in that pane later (a file shown with `cat`,
@@ -7,7 +7,7 @@
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-/// The pane tuigram runs in, and the value it had of its own before (`None`:
+/// The pane tellurium runs in, and the value it had of its own before (`None`:
 /// it took the window's or the server's).
 struct Saved {
     pane: String,

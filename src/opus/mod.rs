@@ -3,7 +3,7 @@
 //! MIT OR Apache-2.0, ported from libopus, see `COPYING`) that decoding one
 //! stream takes. Copied rather than depended on because that release writes
 //! debug logs to fixed paths on every frame; those, its tests and what
-//! tuigram doesn't use were left out. It has no unsafe code, and decodes
+//! tellurium doesn't use were left out. It has no unsafe code, and decodes
 //! packets other people send, so a panic in it is caught (`voice::play`).
 
 #![forbid(unsafe_code)]

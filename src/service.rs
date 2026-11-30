@@ -68,9 +68,9 @@ impl From<&str> for Deed {
 /// Names a service message lists before saying how many more there are.
 const MAX_NAMES: usize = 3;
 
-/// A piece of a service message's sentence: tuigram's own words, or what
+/// A piece of a service message's sentence: tellurium's own words, or what
 /// someone picked (their name, a title). They're drawn apart, so a name
-/// like "Thu 8 Oct" or "Bob removed Alice." can't pass for tuigram's words.
+/// like "Thu 8 Oct" or "Bob removed Alice." can't pass for tellurium's words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {
     Words(String),
@@ -97,7 +97,7 @@ pub fn text(parts: &[Part]) -> String {
 }
 
 impl Service {
-    /// The service message `content` is, if it's one tuigram knows.
+    /// The service message `content` is, if it's one tellurium knows.
     pub fn of(content: &MessageContent) -> Option<Self> {
         use MessageContent as C;
         let did = |them: &str, you: &str| Some(Service::Did(Deed::said(them, you)));

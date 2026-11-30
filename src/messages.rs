@@ -789,14 +789,14 @@ fn body(content: &MessageContent) -> Body {
     body
 }
 
-/// A photo its sender wants seen only while it's open, which tuigram can
+/// A photo its sender wants seen only while it's open, which tellurium can
 /// show that way: in the bubble. Videos would need another app, which
 /// keeps them.
 fn shown_while_open(content: &MessageContent) -> bool {
     matches!(content, MessageContent::MessagePhoto(m) if m.is_secret)
 }
 
-/// Where media seen only while open, which tuigram can't show that way,
+/// Where media seen only while open, which tellurium can't show that way,
 /// can be.
 pub const ON_PHONE: &str = lang::key("watch it in Telegram on your phone");
 
@@ -982,7 +982,7 @@ fn body_as(content: &MessageContent, cover: bool) -> Body {
             body.editable = Editable::Caption { above: false };
             source = Some(&m.caption);
             let voice = Voice::new(&m.voice_note, m.is_listened);
-            // One tuigram plays shows its waveform, with the caption under it.
+            // One tellurium plays shows its waveform, with the caption under it.
             if voice.ogg {
                 body.text = m.caption.text.clone();
                 body.voice = Some(voice);
@@ -3208,7 +3208,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_voice_message_tuigram_plays_has_a_waveform_and_others_open_elsewhere() {
+    fn a_voice_message_tellurium_plays_has_a_waveform_and_others_open_elsewhere() {
         let ogg = body(&voice_note("audio/ogg", "hey"));
         assert_eq!(ogg.text, "hey", "the waveform says what it is");
         let voice = ogg.voice.expect("played here");

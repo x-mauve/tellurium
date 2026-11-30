@@ -1,5 +1,5 @@
 //! The sound new messages make (`notification_sound` in `settings.toml`):
-//! one of tuigram's own, made here when it's picked, or one of the user's,
+//! one of tellurium's own, made here when it's picked, or one of the user's,
 //! a WAV or Ogg Opus file in `sounds/` in the data directory. It plays on
 //! this computer's speakers ([`crate::voice::Player::ring`]), so over SSH,
 //! where those are another computer's, nothing plays ([`over_ssh`]) and the
@@ -21,7 +21,7 @@ const MAX_FILE_BYTES: u64 = 16 << 20;
 /// The longest a sound plays; the rest of a longer file is cut.
 const MAX_SECONDS: u32 = 10;
 const MAX_SAMPLES: usize = (RATE * MAX_SECONDS) as usize;
-/// How loud tuigram's own sounds are at their loudest, of full scale. The
+/// How loud tellurium's own sounds are at their loudest, of full scale. The
 /// user's play as loud as they are.
 const PEAK: f32 = 0.5;
 /// A sound fades out over its last 20 ms, so one cut short doesn't click.
@@ -29,10 +29,10 @@ const FADE: usize = RATE as usize / 50;
 /// The files in `sounds/` that are listed, by extension.
 const KINDS: [&str; 3] = ["wav", "ogg", "opus"];
 
-/// Makes one of tuigram's own sounds, at any loudness.
+/// Makes one of tellurium's own sounds, at any loudness.
 type Make = fn() -> Vec<f32>;
 
-/// tuigram's own sounds: what `settings.toml` calls each, what the `?`
+/// tellurium's own sounds: what `settings.toml` calls each, what the `?`
 /// popup calls it (in English, put in the language set where shown), and
 /// how it's made.
 const BUILT_IN: [(&str, &str, Make); 5] = [
@@ -165,7 +165,7 @@ impl Sounds {
     }
 }
 
-/// tuigram runs on another computer, reached over SSH: a sound would play
+/// tellurium runs on another computer, reached over SSH: a sound would play
 /// there, not where the user is.
 pub fn over_ssh(env: impl Fn(&str) -> Option<String>) -> bool {
     ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]
@@ -348,7 +348,7 @@ fn faded(mut sound: Vec<i16>) -> Vec<i16> {
     sound
 }
 
-/// tuigram's own `sound`, at [`PEAK`] at its loudest.
+/// tellurium's own `sound`, at [`PEAK`] at its loudest.
 fn level(sound: &[f32]) -> Vec<i16> {
     let loudest = sound.iter().fold(0f32, |most, s| most.max(s.abs()));
     let scale = if loudest > 0.0 { PEAK / loudest } else { 0.0 };
@@ -485,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wav_file_plays_in_one_channel_at_tuigrams_rate() {
+    fn a_wav_file_plays_in_one_channel_at_telluriums_rate() {
         // Stereo at 24 kHz, a tenth of a second.
         let frames = [1000, 3000].repeat(2400);
         let samples = wav(&wav_file(1, 2, 24_000, 16, &pcm16(&frames))).unwrap();
@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     fn the_users_sounds_come_after_the_built_in_ones_and_are_read_when_picked() {
-        let dir = std::env::temp_dir().join(format!("tuigram-sounds-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-sounds-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("folder.wav")).unwrap();
         let tone = wav_file(1, 1, RATE, 16, &pcm16(&[8000; 4800]));
         std::fs::write(dir.join("ding.wav"), &tone).unwrap();
@@ -614,7 +614,7 @@ mod tests {
 
     #[test]
     fn a_sounds_stamp_changes_only_with_its_file() {
-        let dir = std::env::temp_dir().join(format!("tuigram-stamps-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-stamps-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let tone = |n| wav_file(1, 1, RATE, 16, &pcm16(&vec![8000; n]));
         std::fs::write(dir.join("zap.wav"), tone(4800)).unwrap();

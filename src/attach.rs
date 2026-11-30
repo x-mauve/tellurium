@@ -463,7 +463,7 @@ mod tests {
     impl TempDir {
         fn new(name: &str) -> Self {
             let dir =
-                std::env::temp_dir().join(format!("tuigram-test-{name}-{}", std::process::id()));
+                std::env::temp_dir().join(format!("tellurium-test-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             // Canonical, so it compares equal to what `Attachment::new` gives
@@ -655,7 +655,7 @@ mod tests {
 
     #[test]
     fn a_file_swapped_after_it_was_listed_is_noticed() {
-        let dir = std::env::temp_dir().join(format!("tuigram-swap-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-swap-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("notes.txt");
         std::fs::write(&path, "mine to send").unwrap();

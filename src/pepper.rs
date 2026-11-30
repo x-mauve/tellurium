@@ -1,10 +1,10 @@
 //! Pepper: a Ghostty build that shows video inside the terminal, straight
 //! from the graphics chip. There, video messages play through Pepper's own
 //! player, pepper-play (its path in `PEPPER_PLAY`: libmpv drawing into
-//! surfaces Pepper shows over a box of cells), not as kitty frames tuigram
+//! surfaces Pepper shows over a box of cells), not as kitty frames tellurium
 //! sends. pepper-play takes mpv's options and JSON IPC, and plays the sound.
 //!
-//! The two meet by a token, fresh for each playback: tuigram gives it to
+//! The two meet by a token, fresh for each playback: tellurium gives it to
 //! pepper-play over the socket (never on a command line), and places the box
 //! with it by an escape sequence, `ESC ] 777 ; pepper ; place ; TOKEN ; COL ;
 //! ROW ; COLS ; ROWS ESC \`, which only a program writing to this tab can
@@ -18,12 +18,12 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use ratatui::layout::Rect;
 
-/// What a terminal multiplexer running tuigram sets: tmux, GNU screen,
+/// What a terminal multiplexer running tellurium sets: tmux, GNU screen,
 /// zellij, herdr. Each keeps Pepper's escape sequences from it, and keeps
 /// the `PEPPER_PORT` of the Pepper it was started in after that one quits.
 const MULTIPLEXERS: [&str; 4] = ["TMUX", "STY", "ZELLIJ", "HERDR_PANE_ID"];
 
-/// pepper-play, when tuigram runs in a Pepper that's still running, not
+/// pepper-play, when tellurium runs in a Pepper that's still running, not
 /// through a multiplexer: `None` elsewhere, and video messages play as kitty
 /// frames.
 pub fn player() -> Option<PathBuf> {
@@ -69,7 +69,7 @@ fn running(pid: u32) -> bool {
 }
 
 /// An absolute path to a program this user can run: not one looked up in
-/// whatever folder tuigram was started in.
+/// whatever folder tellurium was started in.
 fn runnable(path: &Path) -> bool {
     if !path.is_absolute() {
         return false;

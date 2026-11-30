@@ -316,7 +316,7 @@ fn draw_login(frame: &mut Frame, login: &Login, connection: Option<&'static str>
             lang::t(
                 "Builds from source have no API key. Get yours once at my.telegram.org → \
                  API development tools (any app name), then paste api_id.\n\
-                 Or skip it all: cargo binstall tuigram-cli",
+                 Or skip it all: cargo binstall tellurium",
             )
             .into(),
         ),
@@ -374,7 +374,7 @@ fn draw_login(frame: &mut Frame, login: &Login, connection: Option<&'static str>
         LoginStep::BadProxy { from, why } => (
             lang::f("Can't use {from}", &[("from", from)]),
             lang::f(
-                "{why}. Fix it, then start tuigram again. Until then it doesn't connect, \
+                "{why}. Fix it, then start tellurium again. Until then it doesn't connect, \
                  rather than connect without the proxy.",
                 &[("why", why)],
             ),
@@ -403,7 +403,7 @@ fn draw_login(frame: &mut Frame, login: &Login, connection: Option<&'static str>
         let line = match connection {
             crate::app::CONNECTING => format!(
                 "{words} {}",
-                lang::t("Blocked here? See TG_PROXY in tuigram --help")
+                lang::t("Blocked here? See TG_PROXY in tellurium --help")
             ),
             _ => words.to_string(),
         };
@@ -1554,7 +1554,7 @@ fn draw_settings(
         &mut lines,
         SettingsMenu::NOTIFICATIONS,
         check(settings.notifications != Notifications::Off),
-        lang::t("New messages, while tuigram is in the background"),
+        lang::t("New messages, while tellurium is in the background"),
     );
     lines.push(Line::default());
     lines.push(heading(lang::t(" Chat list")));
@@ -1643,7 +1643,7 @@ fn draw_settings(
         &mut lines,
         SettingsMenu::SOUND_FOCUSED,
         check(settings.sound_when_focused),
-        lang::t("Also while tuigram's window is focused"),
+        lang::t("Also while tellurium's window is focused"),
     );
     // The dot marks the sound in use.
     let picked = settings.notification_sound.as_deref();
@@ -1754,7 +1754,7 @@ fn short_path(path: &std::path::Path) -> String {
     text::clean(&path.display().to_string())
 }
 
-/// Rows one line of a [`Confirm`] may wrap onto: enough for tuigram's own
+/// Rows one line of a [`Confirm`] may wrap onto: enough for tellurium's own
 /// sentences, while a sender's long name or link text can't push what
 /// follows out of the popup.
 const CONFIRM_LINE_ROWS: usize = 3;
@@ -4075,7 +4075,7 @@ mod tests {
         assert!(
             buffer_rows(buf)
                 .iter()
-                .any(|r| r.contains("Or skip it all: cargo binstall tuigram-cli")),
+                .any(|r| r.contains("Or skip it all: cargo binstall tellurium")),
             "offers the app with a key, on one line; help text isn't cut off"
         );
     }
@@ -4458,7 +4458,7 @@ mod tests {
         let rows = draw(&mut menu, false);
         let at = |needle: &str| rows.iter().position(|r| r.contains(needle)).unwrap();
         assert!(at("Sound for new messages") > at("Take the ones others start"));
-        let focused = at("Also while tuigram's window is focused");
+        let focused = at("Also while tellurium's window is focused");
         assert_eq!(focused, at("Sound for new messages") + 1);
         assert!(rows[focused].contains("[ ]"), "off unless asked for");
         assert_eq!(at("None"), focused + 1);
@@ -4537,7 +4537,7 @@ mod tests {
 
     #[test]
     fn the_settings_scroll_to_the_cursor_and_dim_a_theme_that_cant_be_used() {
-        let dir = std::env::temp_dir().join(format!("tuigram-popup-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tellurium-popup-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("zz-broken.toml"), "inherits = 3").unwrap();
         let themes = Themes::load(&dir);
@@ -4698,7 +4698,7 @@ mod tests {
         let rows = draw_login_rows(LoginStep::ApiId, 80, 24);
         assert!(
             rows.iter()
-                .any(|r| r.contains("Или без всего этого: cargo binstall tuigram-cli")),
+                .any(|r| r.contains("Или без всего этого: cargo binstall tellurium")),
             "the last line isn't cut off: {rows:#?}"
         );
 
@@ -4837,7 +4837,7 @@ mod tests {
         let rows = draw_login_rows(LoginStep::ApiId, 80, 24);
         assert!(
             rows.iter()
-                .any(|r| r.contains("Hoặc bỏ qua tất cả: cargo binstall tuigram-cli")),
+                .any(|r| r.contains("Hoặc bỏ qua tất cả: cargo binstall tellurium")),
             "the last line isn't cut off: {rows:#?}"
         );
 
@@ -4968,7 +4968,7 @@ mod tests {
 
     #[test]
     fn in_vietnamese_the_status_bar_names_the_mode_and_back_follows_the_list() {
-        let dir = std::env::temp_dir().join("tuigram-test-vietnamese-status");
+        let dir = std::env::temp_dir().join("tellurium-test-vietnamese-status");
         std::fs::create_dir_all(&dir).unwrap();
         let tg = crate::tg::Tg::detached(tokio::sync::mpsc::unbounded_channel().0);
         let mut app = crate::demo::demo_app(tg, no_images(), &dir);
