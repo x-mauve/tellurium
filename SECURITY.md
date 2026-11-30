@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report it privately at <https://github.com/erictran308/tuigram/security/advisories/new> (Security → Report a vulnerability), not in a public issue: tuigram holds people's Telegram sessions, and a public report tells everyone how to reach them before a fix is out.
+Report it privately at <https://github.com/x-mauve/tellurium/security/advisories/new> (Security → Report a vulnerability), not in a public issue: tuigram holds people's Telegram sessions, and a public report tells everyone how to reach them before a fix is out.
 
 Say what someone has to send or do, what happens, your tuigram version (`tuigram --version`), OS and terminal.
 
@@ -26,5 +26,5 @@ Bugs in TDLib itself belong at <https://github.com/tdlib/td>.
 Release binaries are built only by this repository's release workflow, which attaches a build provenance attestation. To check an archive:
 
 ```sh
-gh attestation verify tuigram-<target>.tar.gz --repo erictran308/tuigram
+gh attestation verify tuigram-<target>.tar.gz --repo x-mauve/tellurium
 ```

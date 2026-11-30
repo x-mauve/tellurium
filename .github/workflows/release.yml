@@ -204,7 +204,7 @@ jobs:
           merge-multiple: true
 
       # Lets anyone check a download was built here, from this commit:
-      # gh attestation verify <file> --repo erictran308/tuigram
+      # gh attestation verify <file> --repo x-mauve/tellurium
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: dist/tuigram-*

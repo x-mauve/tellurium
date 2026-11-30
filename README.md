@@ -16,8 +16,7 @@ With Rust: `cargo binstall tuigram-cli` gets the same ready-made app.
 
 </div>
 
-tellurium is a GPLv3 fork of [tuigram](https://github.com/erictran308/tuigram) by Eric Tran, built from its source code; see [Credits](#credits). The download and install sections below still point to tuigram's releases.
-
+tellurium is a GPLv3 fork of [tuigram](https://github.com/erictran308/tuigram) by Eric Tran, built from its source code; see [Credits](#credits).
 ---
 
 ## Why tuigram
@@ -109,25 +108,25 @@ Otherwise, on macOS or Linux, paste this into a terminal. It puts `tuigram` in `
 
 ```sh
 mkdir -p ~/.local/bin
-curl -fsSL https://github.com/erictran308/tuigram/releases/latest/download/tuigram-aarch64-apple-darwin.tar.gz | tar xz -C ~/.local/bin tuigram
+curl -fsSL https://github.com/x-mauve/tellurium/releases/latest/download/tuigram-aarch64-apple-darwin.tar.gz | tar xz -C ~/.local/bin tuigram
 ```
 
 Swap the file name for your computer's:
 
 | Computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or later) | [`tuigram-aarch64-apple-darwin.tar.gz`](https://github.com/erictran308/tuigram/releases/latest/download/tuigram-aarch64-apple-darwin.tar.gz) |
-| Mac with Intel | [`tuigram-x86_64-apple-darwin.tar.gz`](https://github.com/erictran308/tuigram/releases/latest/download/tuigram-x86_64-apple-darwin.tar.gz) |
-| Linux, x86_64 | [`tuigram-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/erictran308/tuigram/releases/latest/download/tuigram-x86_64-unknown-linux-gnu.tar.gz) |
-| Linux, ARM64 | [`tuigram-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/erictran308/tuigram/releases/latest/download/tuigram-aarch64-unknown-linux-gnu.tar.gz) |
-| Windows, x86_64 | [`tuigram-x86_64-pc-windows-msvc.zip`](https://github.com/erictran308/tuigram/releases/latest/download/tuigram-x86_64-pc-windows-msvc.zip) |
-| Windows, ARM64 | [`tuigram-aarch64-pc-windows-msvc.zip`](https://github.com/erictran308/tuigram/releases/latest/download/tuigram-aarch64-pc-windows-msvc.zip) |
+| Mac with Apple silicon (M1 or later) | [`tuigram-aarch64-apple-darwin.tar.gz`](https://github.com/x-mauve/tellurium/releases/latest/download/tuigram-aarch64-apple-darwin.tar.gz) |
+| Mac with Intel | [`tuigram-x86_64-apple-darwin.tar.gz`](https://github.com/x-mauve/tellurium/releases/latest/download/tuigram-x86_64-apple-darwin.tar.gz) |
+| Linux, x86_64 | [`tuigram-x86_64-unknown-linux-gnu.tar.gz`](https://github.com/x-mauve/tellurium/releases/latest/download/tuigram-x86_64-unknown-linux-gnu.tar.gz) |
+| Linux, ARM64 | [`tuigram-aarch64-unknown-linux-gnu.tar.gz`](https://github.com/x-mauve/tellurium/releases/latest/download/tuigram-aarch64-unknown-linux-gnu.tar.gz) |
+| Windows, x86_64 | [`tuigram-x86_64-pc-windows-msvc.zip`](https://github.com/x-mauve/tellurium/releases/latest/download/tuigram-x86_64-pc-windows-msvc.zip) |
+| Windows, ARM64 | [`tuigram-aarch64-pc-windows-msvc.zip`](https://github.com/x-mauve/tellurium/releases/latest/download/tuigram-aarch64-pc-windows-msvc.zip) |
 
 - **Windows:** download the `.zip`, unzip it, and run `tuigram.exe` from Windows Terminal.
 - **Linux:** needs Ubuntu 24.04, Debian 13, Fedora 40 or newer, plus libc++: `sudo apt install libc++1` (Fedora: `sudo dnf install libcxx`). Voice messages play through ALSA's libasound, which desktops have; without it, everything else still works.
 - **macOS:** if you downloaded the file in a browser instead, macOS blocks the app. Run `xattr -d com.apple.quarantine tuigram` once to allow it.
 
-If `tuigram` isn't found afterwards, add `~/.local/bin` to your `PATH`. Each file comes with a signed record of the commit it was built from; to check one, run `gh attestation verify <file> --repo erictran308/tuigram`.
+If `tuigram` isn't found afterwards, add `~/.local/bin` to your `PATH`. Each file comes with a signed record of the commit it was built from; to check one, run `gh attestation verify <file> --repo x-mauve/tellurium`.
 
 **2. Run it.**
 
