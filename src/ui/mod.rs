@@ -1,0 +1,4988 @@
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
+use ratatui::style::{Style, Stylize};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{
+    Block, BorderType, Clear, List, ListItem, ListState, Padding, Paragraph, Scrollbar,
+    ScrollbarOrientation, ScrollbarState, Widget, Wrap,
+};
+use unicode_width::UnicodeWidthStr;
+
+use ratatui_textarea::{CursorMove, TextArea, WrapMode};
+
+use crate::app::{
+    App, Command, Confirm, Confirmed, DeleteMenu, Focus, HelpTab, Jumps, Login, LoginStep,
+    MenuAction, Notice, PickMenu, PromptKind, Resizing, Screen, SettingsMenu, Target, Toast,
+};
+use crate::attach::{self, Attachment, Kind};
+use crate::buttons::ButtonMenu;
+use crate::chats::{Badge, Chat};
+use crate::chime::Sounds;
+use crate::complete::Completion;
+use crate::config;
+use crate::images::Images;
+use crate::lang;
+use crate::messages::{Editing, OpenChat, Replied, SendState, Sender};
+use crate::notify::Notifications;
+use crate::picker::{ChatPicker, Choice, Purpose};
+use crate::pins::{PinMenu, PinnedMenu};
+use crate::poll::VoteMenu;
+use crate::reactions::{self, ReactMenu};
+use crate::search;
+use crate::secret::{self, KeyView, TimerMenu};
+use crate::select::TextSelect;
+use crate::settings::{Settings, Side, VideoNoteSize};
+use crate::text;
+use crate::theme::{Colors, Themes};
+use crate::topics::Topic;
+
+/// The composer grows with its text up to this many rows, then scrolls.
+const MAX_COMPOSER_ROWS: usize = 6;
+/// The bar at the top of the composer while replying or editing: what it's
+/// about, then a line of the message.
+const BAR_ROWS: u16 = 2;
+/// Files waiting to be sent get a row each in the composer, up to this
+/// many; the last row then counts the rest.
+const MAX_ATTACHMENT_ROWS: usize = 3;
+/// Before a secret chat's title, which is the other person's name, as is
+/// the title of the chat with them that isn't secret: see [`lock_spans`].
+const LOCK: &str = "🔒";
+/// Columns [`lock_spans`] take.
+const LOCK_WIDTH: usize = 3;
+
+/// The lock before a secret chat's title, on the secret color, and a space:
+/// a name is only text, so one starting with 🔒 can't look like it.
+fn lock_spans(colors: &Colors) -> [Span<'static>; 2] {
+    [
+        Span::styled(LOCK, Style::new().bg(colors.secret)),
+        Span::from(" "),
+    ]
+}
+
+mod chat_list;
+mod help;
+mod info;
+mod messages;
+mod motion;
+mod qr;
+mod select;
+mod stickers;
+mod topics;
+mod viewer;
+
+pub fn draw(frame: &mut Frame, app: &mut App) {
+    let colors = Colors {
+        rounded: app.rounded,
+        pills: app.settings.nerd_font,
+        ..app.colors
+    };
+    // The theme's background and text color everywhere; widgets drawn on top
+    // only change what they style themselves.
+    frame.render_widget(
+        Block::new().style(Style::new().fg(colors.fg).bg(colors.bg)),
+        frame.area(),
+    );
+    match &app.screen {
+        Screen::Login(login) => draw_login(frame, login, app.connection, &colors),
+        Screen::Main => draw_main(frame, app, &colors),
+    }
+}
+
+/// Chats you highlighted (`H`) stand out the most, then secret chats and
+/// Saved Messages, as in Telegram. Other titles keep whatever style
+/// surrounds them.
+fn title_style(chats: &crate::chats::Chats, chat_id: i64, colors: &Colors) -> Style {
+    if chats.is_highlighted(chat_id) {
+        Style::new().fg(colors.highlighted)
+    } else if chats.is_secret(chat_id) {
+        Style::new().fg(colors.secret)
+    } else if chats.is_saved(chat_id) {
+        Style::new().fg(colors.primary)
+    } else {
+        Style::new()
+    }
+}
+
+/// What people are doing in a chat, in Telegram's words: "typing…" in a
+/// one-on-one chat; "Alice is typing…", "Alice and Bob are typing…" or "3
+/// people are typing…" in a group. When people are doing different things,
+/// whoever started first decides which one shows. Given a forum's topic,
+/// only what's done in it.
+fn activity(chat: &Chat, names: &messages::Names, topic: Option<&Topic>) -> Option<String> {
+    // TDLib may name no topic for General.
+    let here = |at: Option<i32>| match topic {
+        Some(t) => at.map_or(t.general, |at| at == t.id),
+        None => true,
+    };
+    let mut doings = chat.activity.iter().filter(|&&(_, _, at)| here(at));
+    let &(_, doing, _) = doings.next()?;
+    let (does, they_do) = (
+        crate::chats::doing_words(doing, false),
+        crate::chats::doing_words(doing, true),
+    );
+    if chat.is_private {
+        return Some(format!("{does}…"));
+    }
+    let who: Vec<Sender> = chat
+        .activity
+        .iter()
+        .filter(|&&(_, d, at)| d == doing && here(at))
+        .map(|&(sender, _, _)| sender)
+        .collect();
+    Some(match who[..] {
+        [one] => lang::f(
+            "{name} is {doing}…",
+            &[("name", &names.get(one)), ("doing", &does)],
+        ),
+        [a, b] => lang::f(
+            "{a} and {b} are {doing}…",
+            &[
+                ("a", &names.get(a)),
+                ("b", &names.get(b)),
+                ("doing", &they_do),
+            ],
+        ),
+        _ => lang::n(
+            who.len() as i64,
+            "{n} person is {doing}…",
+            "{n} people are {doing}…",
+            &[("doing", &they_do)],
+        ),
+    })
+}
+
+/// How text matching a `/` search stands out.
+fn match_style(colors: &Colors) -> Style {
+    Style::new().fg(colors.bg).bg(colors.search)
+}
+
+/// `text` as spans in `style`, with the parts matching `query` highlighted.
+fn highlight(text: &str, query: &str, style: Style, colors: &Colors) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut done = 0;
+    for range in search::find(text, query) {
+        if range.start > done {
+            spans.push(Span::styled(text[done..range.start].to_string(), style));
+        }
+        spans.push(Span::styled(
+            text[range.clone()].to_string(),
+            style.patch(match_style(colors)),
+        ));
+        done = range.end;
+    }
+    if done < text.len() || spans.is_empty() {
+        spans.push(Span::styled(text[done..].to_string(), style));
+    }
+    spans
+}
+
+/// Key hints with the keys in backticks, like "`Enter` send · `Esc` cancel":
+/// the keys stand out in the accent color, and what they do is in `text`.
+fn hint_spans(hints: &str, text: Style, colors: &Colors) -> Vec<Span<'static>> {
+    let key = text.fg(colors.accent).bold();
+    hints
+        .split('`')
+        .enumerate()
+        .filter(|(_, part)| !part.is_empty())
+        .map(|(i, part)| Span::styled(part.to_string(), if i % 2 == 1 { key } else { text }))
+        .collect()
+}
+
+/// Columns key hints take once drawn, without their backticks and the
+/// space after them, which a popup's corner may cut: what a popup needs
+/// at least for them, besides its corners, as other languages run longer.
+fn hint_width(hints: &str) -> usize {
+    hints
+        .trim_end()
+        .split('`')
+        .map(UnicodeWidthStr::width)
+        .sum()
+}
+
+/// What a popup draws first: `Clear` over its area, and a blank in place
+/// of a two-column character just left of it that it cuts in half (an
+/// emoji in a name, a chat's 🔒). ratatui takes a cell after such a
+/// character to be its second half, and never draws there, so the
+/// character would show over the popup's border.
+pub(crate) struct Cover;
+
+impl Widget for Cover {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        Clear.render(area, buf);
+        if area.x <= buf.area.x {
+            return;
+        }
+        for y in area.top()..area.bottom() {
+            let cell = &mut buf[(area.x - 1, y)];
+            if cell.symbol().width() > 1 {
+                cell.set_symbol(" ");
+            }
+        }
+    }
+}
+
+/// A popup's own background, and the theme's text color: `Clear` resets
+/// both to the terminal's, which a light theme on a dark terminal (or the
+/// other way round) can barely be read on.
+fn popup_style(colors: &Colors) -> Style {
+    Style::new().fg(colors.fg).bg(colors.popup_bg)
+}
+
+/// A box with a border all round: round corners where the terminal can
+/// draw them (`Colors.rounded`), else square ones.
+pub(crate) fn bordered<'a>(colors: &Colors) -> Block<'a> {
+    Block::bordered().border_type(if colors.rounded {
+        BorderType::Rounded
+    } else {
+        BorderType::Plain
+    })
+}
+
+/// Powerline's half circles, in Nerd Fonts' Private Use Area: the round
+/// left and right ends of a pill.
+const PILL_ENDS: [&str; 2] = ["\u{e0b6}", "\u{e0b4}"];
+
+/// A label on a background of its own, ` like this `, with round ends
+/// where the font has them (`Colors.pills`): the spaces at its ends become
+/// half circles in its background color, so it takes the same columns
+/// either way. `around` is the style of what it sits on, whose background
+/// shows around the ends.
+pub(crate) fn pill(span: Span<'static>, around: Style, colors: &Colors) -> Vec<Span<'static>> {
+    let Some(bg) = span.style.bg.filter(|_| colors.pills) else {
+        return vec![span];
+    };
+    let Some(inner) = span
+        .content
+        .strip_prefix(' ')
+        .and_then(|rest| rest.strip_suffix(' '))
+    else {
+        return vec![span];
+    };
+    let end = |glyph| Span::styled(glyph, around.fg(bg));
+    let inner = Span::styled(inner.to_string(), span.style);
+    vec![end(PILL_ENDS[0]), inner, end(PILL_ENDS[1])]
+}
+
+/// Focused pane gets a bright border.
+fn border(focused: bool, colors: &Colors) -> Style {
+    Style::new().fg(if focused {
+        colors.accent
+    } else {
+        colors.border
+    })
+}
+
+fn draw_login(frame: &mut Frame, login: &Login, connection: Option<&'static str>, colors: &Colors) {
+    if let LoginStep::OtherDevice { link } = &login.step
+        && let Some(code) = qr::lines(link, colors)
+    {
+        draw_qr_login(frame, login, code, colors);
+        return;
+    }
+    // A build from source points to the ready-made app, which needs no key.
+    let source_build = config::built_in_keys().is_none();
+    let help_rows = match login.step {
+        LoginStep::ApiId if source_build => 4,
+        // Other languages run longer, after a reason that can be long itself.
+        LoginStep::BadProxy { .. } => 4 + u16::from(lang::current() != lang::Lang::En),
+        _ => 3,
+    };
+    let area = center(frame.area(), 64, 9 + help_rows);
+    let block = bordered(colors)
+        .title(lang::t(" Log in "))
+        .title_alignment(Alignment::Center)
+        .border_style(Style::new().fg(colors.accent));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let [prompt, help, input, error, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(help_rows),
+        Constraint::Length(3),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(inner.inner(ratatui::layout::Margin::new(1, 0)));
+
+    let (title, text): (String, String) = match &login.step {
+        LoginStep::Connecting => (lang::t("Connecting…").into(), String::new()),
+        LoginStep::LoggingOut => (
+            lang::t("Logging out…").into(),
+            lang::t("Then you can log in again, as yourself or someone else.").into(),
+        ),
+        LoginStep::ApiId if source_build => (
+            "Telegram API ID".into(),
+            lang::t(
+                "Builds from source have no API key. Get yours once at my.telegram.org → \
+                 API development tools (any app name), then paste api_id.\n\
+                 Or skip it all: cargo binstall tuigram-cli",
+            )
+            .into(),
+        ),
+        LoginStep::ApiId => (
+            "Telegram API ID".into(),
+            lang::t(
+                "Get your own API ID and hash once at my.telegram.org → API development \
+                 tools (any app name), then paste api_id.",
+            )
+            .into(),
+        ),
+        LoginStep::ApiHash { .. } => (
+            "Telegram API hash".into(),
+            lang::t("Now paste api_hash from the same page. Both stay on this computer.").into(),
+        ),
+        LoginStep::Phone => (
+            lang::t("Phone number").into(),
+            lang::t(
+                "Include the country code, e.g. +1 415 555 0123. Or press Tab to log in \
+                 by scanning a QR code with Telegram on your phone.",
+            )
+            .into(),
+        ),
+        LoginStep::Code { sent_via } => (
+            lang::t("Login code").into(),
+            lang::f(
+                "Telegram sent a code {sent_via}.",
+                &[("sent_via", sent_via)],
+            ),
+        ),
+        LoginStep::Password { hint } if hint.is_empty() => (
+            lang::t("Two-step verification password").into(),
+            lang::t("Your account has a cloud password.").into(),
+        ),
+        LoginStep::Password { hint } => (
+            lang::t("Two-step verification password").into(),
+            format!("{} {hint}", lang::t("Hint:")),
+        ),
+        LoginStep::Email => (
+            lang::t("Email address").into(),
+            lang::t("Telegram needs an email address to send login codes to.").into(),
+        ),
+        LoginStep::EmailCode => (
+            lang::t("Email code").into(),
+            lang::t("Enter the code Telegram sent to your email.").into(),
+        ),
+        LoginStep::OtherDevice { link } => (
+            lang::t("Confirm on another device").into(),
+            format!(
+                "{} {link}",
+                lang::t("Open this link on a logged-in device:")
+            ),
+        ),
+        LoginStep::Unsupported(why) => (lang::t("Can't log in here").into(), (*why).into()),
+        LoginStep::BadProxy { from, why } => (
+            lang::f("Can't use {from}", &[("from", from)]),
+            lang::f(
+                "{why}. Fix it, then start tuigram again. Until then it doesn't connect, \
+                 rather than connect without the proxy.",
+                &[("why", why)],
+            ),
+        ),
+    };
+    frame.render_widget(Line::from(title).bold(), prompt);
+    frame.render_widget(
+        Paragraph::new(text)
+            .fg(colors.subtle)
+            .wrap(Wrap { trim: true }),
+        help,
+    );
+
+    if login.takes_input() {
+        // The box is drawn here, not kept in the text area, so its corners
+        // follow the setting.
+        let field = bordered(colors);
+        frame.render_widget(&login.input, field.inner(input));
+        frame.render_widget(field, input);
+    }
+    if let Some(message) = &login.error {
+        frame.render_widget(Line::from(message.as_str()).fg(colors.error), error);
+    } else if let Some(connection) = connection {
+        let words = lang::t(connection);
+        // Before logging in, there's no `:proxy` yet.
+        let line = match connection {
+            crate::app::CONNECTING => format!(
+                "{words} {}",
+                lang::t("Blocked here? See TG_PROXY in tuigram --help")
+            ),
+            _ => words.to_string(),
+        };
+        frame.render_widget(Line::from(line).fg(colors.warning), error);
+    }
+    let hint = match login.step {
+        _ if login.busy => lang::t("Sending…"),
+        LoginStep::Phone => lang::t("`Enter` submit · `Tab` QR code · `Ctrl-c` quit"),
+        LoginStep::OtherDevice { .. } => qr_keys(),
+        _ if login.takes_input() => lang::t("`Enter` submit · `Ctrl-c` quit"),
+        _ => lang::t("`Ctrl-c` quit"),
+    };
+    let muted = Style::new().fg(colors.muted);
+    let hint = Line::from(hint_spans(hint, muted, colors)).right_aligned();
+    frame.render_widget(hint, footer);
+}
+
+/// The QR login's keys.
+fn qr_keys() -> &'static str {
+    lang::t("`Esc` use phone number · `Ctrl-c` quit")
+}
+
+/// A compact login box for the QR code, which is most of it: the code needs
+/// about 20 rows, and this fits it in an 80×24 terminal.
+fn draw_qr_login(frame: &mut Frame, login: &Login, code: Vec<Line<'static>>, colors: &Colors) {
+    // Borders and one column of margin on each side; borders, help and keys.
+    let width = (code[0].width() as u16 + 4).max(64);
+    let height = code.len() as u16 + 5;
+    let screen = frame.area();
+    let fits = width <= screen.width && height <= screen.height;
+    let area = if fits {
+        center(screen, width, height)
+    } else {
+        center(screen, 64, 7)
+    };
+    let block = bordered(colors)
+        .title(lang::t(" Scan the QR code "))
+        .title_alignment(Alignment::Center)
+        .border_style(Style::new().fg(colors.accent));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let [help, body, footer] = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Fill(1),
+        Constraint::Length(1),
+    ])
+    .areas(inner.inner(ratatui::layout::Margin::new(1, 0)));
+    let text = if fits {
+        lang::t(
+            "In Telegram on your phone: Settings → Devices → Link Desktop Device, then \
+             point the camera at this code.",
+        )
+        .into()
+    } else {
+        lang::f(
+            "Make the terminal at least {width} columns by {height} rows to show the QR code.",
+            &[("width", &width), ("height", &height)],
+        )
+    };
+    frame.render_widget(
+        Paragraph::new(text)
+            .fg(colors.subtle)
+            .wrap(Wrap { trim: true }),
+        help,
+    );
+    if fits {
+        frame.render_widget(Paragraph::new(code).centered(), body);
+    }
+    // No room for an error line: an error takes the keys' place.
+    let footer_line = match &login.error {
+        Some(message) => Line::from(message.as_str()).fg(colors.error),
+        None => {
+            Line::from(hint_spans(qr_keys(), Style::new().fg(colors.muted), colors)).right_aligned()
+        }
+    };
+    frame.render_widget(footer_line, footer);
+}
+
+fn draw_main(frame: &mut Frame, app: &mut App, colors: &Colors) {
+    let now = tokio::time::Instant::now();
+    let [body, status] =
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
+    let list_width = Constraint::Percentage(app.settings.list_width());
+    let [list_area, chat_area] = match app.settings.chat_list_side {
+        Side::Left => Layout::horizontal([list_width, Constraint::Fill(1)]).areas(body),
+        Side::Right => {
+            let [chat, list] = Layout::horizontal([Constraint::Fill(1), list_width]).areas(body);
+            [list, chat]
+        }
+    };
+    // A forum's topics go between the chat list and the messages.
+    let (topics_area, chat_area) = match &app.forum {
+        Some(_) => {
+            // As wide as set (Ctrl-r in the pane), but never more than half
+            // of what the chat list leaves, so the messages keep room.
+            let width = app.settings.topics_pane_width().min(chat_area.width / 2);
+            let width = Constraint::Length(width);
+            match app.settings.chat_list_side {
+                Side::Left => {
+                    let [topics, chat] =
+                        Layout::horizontal([width, Constraint::Fill(1)]).areas(chat_area);
+                    (Some(topics), chat)
+                }
+                Side::Right => {
+                    let [chat, topics] =
+                        Layout::horizontal([Constraint::Fill(1), width]).areas(chat_area);
+                    (Some(topics), chat)
+                }
+            }
+        }
+        None => (None, chat_area),
+    };
+    // What the mouse will point at this frame.
+    app.mouse.reset();
+    app.mouse.chats = list_area;
+    app.mouse.topics = topics_area;
+
+    let list = chat_list::ChatList {
+        chats: &app.chats,
+        users: &app.users,
+        selected: app.selected,
+        open: app.open.as_ref().map(|o| o.chat_id),
+        loading: app.chats_loading(),
+        focused: app.focus == Focus::Chats,
+        // The settings popup, the command list and toasts can reach over it;
+        // a toast only when the list is on the right, where toasts go.
+        covered: app.settings_menu.is_some()
+            || app.photo_view.is_some()
+            || app.video_view.is_some()
+            || (app.toast.is_some() && app.settings.chat_list_side == Side::Right)
+            || app
+                .prompt
+                .as_ref()
+                .is_some_and(|p| p.kind == PromptKind::Command || !p.completions.is_empty()),
+        gaps: app.settings.chat_gaps,
+    };
+    chat_list::draw(
+        frame,
+        list_area,
+        &list,
+        &mut app.images,
+        colors,
+        &mut app.mouse,
+    );
+    // The pane with the keys, for the lights round it.
+    let mut keys_in = match app.focus {
+        Focus::Chats => Some(list_area),
+        Focus::Topics => topics_area,
+        Focus::Messages | Focus::Input => None,
+    };
+    if let (Some(area), Some(forum)) = (topics_area, &app.forum) {
+        let names = messages::Names {
+            users: &app.users,
+            chats: &app.chats,
+        };
+        let pane = topics::TopicList {
+            forum,
+            names: &names,
+            open: app.open.as_ref().and_then(|o| o.topic),
+            focused: app.focus == Focus::Topics,
+            gaps: app.settings.chat_gaps,
+        };
+        topics::draw(frame, area, &pane, colors, &mut app.mouse);
+    }
+    // Popups drawn over the messages, below. Not the toast, which only says
+    // what just happened: holding photos back under it would blank them all
+    // on every copy.
+    let suggesting =
+        app.focus == Focus::Input && app.completion.as_ref().is_some_and(|c| !c.items.is_empty());
+    let popup_over_chat = suggesting
+        || app.popup_open()
+        || app
+            .prompt
+            .as_ref()
+            .is_some_and(|p| p.kind == PromptKind::Command || !p.completions.is_empty());
+    // Where the composer is, for the suggestions over it.
+    let mut suggestions_at = None;
+    match app.open.as_mut() {
+        Some(open) => {
+            let names = messages::Names {
+                users: &app.users,
+                chats: &app.chats,
+            };
+            let wrap = match app.settings.wrap_composer {
+                true => WrapMode::WordOrGlyph,
+                false => WrapMode::None,
+            };
+            if app.composer.wrap_mode() != wrap {
+                app.composer.set_wrap_mode(wrap);
+            }
+            // Inside the border and the column of padding on each side.
+            let width = chat_area.width.saturating_sub(4);
+            let mut rows = text_rows(&app.composer, width).clamp(1, MAX_COMPOSER_ROWS) as u16;
+            if ComposerBar::of(open).is_some() {
+                rows += BAR_ROWS;
+            }
+            rows += preview_rows(&open.attachments, &app.images);
+            rows += attachment_rows(&open.attachments);
+            let panel = app.stickers.as_mut().filter(|_| app.focus == Focus::Input);
+            let panel_rows = match panel {
+                Some(_) => stickers::height(chat_area.height.saturating_sub(rows + 2)),
+                None => 0,
+            };
+            let [history, panel_area, composer] = Layout::vertical([
+                Constraint::Fill(1),
+                Constraint::Length(panel_rows),
+                Constraint::Length(rows + 2),
+            ])
+            .areas(chat_area);
+            let playing = app.player.playback(open.chat_id);
+            // Empty with animations off: nothing is added then, and turning
+            // them off clears what was (`Motion::stop`).
+            let glowing = app.motion.glowing(open.chat_id, now);
+            // A topic opened from a link may not be loaded yet: its name
+            // shows as "…" until it is.
+            let loading = open
+                .topic
+                .filter(|&id| app.forum.as_ref().is_none_or(|f| f.get(id).is_none()))
+                .map(|id| Topic::local(id, "…", 0, 0, ""));
+            let topic = app
+                .forum
+                .as_ref()
+                .zip(open.topic)
+                .and_then(|(forum, id)| forum.get(id))
+                .or(loading.as_ref());
+            messages::draw(
+                frame,
+                history,
+                open,
+                topic,
+                &names,
+                &mut app.images,
+                app.focus == Focus::Messages,
+                popup_over_chat,
+                colors,
+                app.settings.block_gaps,
+                playing,
+                &glowing,
+                &mut app.inline_video,
+                &mut app.mouse,
+            );
+            app.mouse.history = history;
+            app.mouse.composer = composer;
+            if let Some(panel) = panel {
+                stickers::draw(frame, panel_area, panel, &mut app.images, colors);
+            }
+            // While the sticker panel is open, keys go there, not to the text.
+            suggestions_at = Some(composer);
+            draw_composer(
+                frame,
+                &mut app.composer,
+                app.chats.is_secret(open.chat_id),
+                ComposerBar::of(open),
+                &open.attachments,
+                open.as_files,
+                &names,
+                composer,
+                app.focus == Focus::Input && panel_rows == 0,
+                &mut app.images,
+                popup_over_chat,
+                colors,
+            );
+            match app.focus {
+                Focus::Messages => keys_in = Some(history),
+                Focus::Input if panel_rows > 0 => keys_in = Some(panel_area),
+                Focus::Input => keys_in = Some(composer),
+                Focus::Chats | Focus::Topics => {}
+            }
+        }
+        None => frame.render_widget(
+            Paragraph::new(match app.forum {
+                Some(_) => lang::t("Press Enter to open a topic"),
+                None => lang::t("Press Enter to open a chat"),
+            })
+            .fg(colors.muted)
+            .centered()
+            .block(bordered(colors).border_style(border(false, colors))),
+            chat_area,
+        ),
+    }
+    // Under the popups, drawn next. With one up, the keys are in it, and
+    // where there's no pane to go round either, the lights stop rather
+    // than keep the run loop drawing frames for them.
+    if let Some(elapsed) = app.motion.lights(now) {
+        match keys_in {
+            Some(area) if app.settings.animations && !app.over_panes() => {
+                motion::lights(frame.buffer_mut(), area, elapsed, colors);
+            }
+            _ => app.motion.focused = None,
+        }
+    }
+    if suggesting && let (Some(composer), Some(completion)) = (suggestions_at, &app.completion) {
+        draw_suggestions(frame, composer, completion, colors);
+    }
+    draw_status(frame, app, status, colors);
+    if let Some(prompt) = app
+        .prompt
+        .as_ref()
+        .filter(|p| p.kind == PromptKind::Command)
+    {
+        draw_commands(frame, body, &prompt.query(), prompt.tabbed.as_ref(), colors);
+    }
+    if let Some(prompt) = app.prompt.as_ref().filter(|p| !p.completions.is_empty()) {
+        draw_completions(frame, body, &prompt.completions, colors);
+    }
+    // Popups fade in over what they come up over. Not the photo viewer: a
+    // changed cell would send its picture to the terminal again.
+    // Told whether one is up even with animations off, so turning them on
+    // in `?` doesn't fade the popup it's in again.
+    let up = app.popup_open();
+    let fading = app.motion.popup(
+        up,
+        app.settings.animations && app.photo_view.is_none() && app.video_view.is_none(),
+        now,
+    );
+    let under = fading.map(|_| frame.buffer_mut().clone());
+    if let Some(menu) = &app.menu {
+        draw_menu(frame, chat_area, menu, colors);
+    }
+    if let Some(menu) = &app.delete_menu {
+        draw_delete(frame, chat_area, menu, colors);
+    }
+    if let Some(menu) = &app.vote_menu {
+        draw_vote(frame, chat_area, menu, colors);
+    }
+    if let Some(menu) = &app.button_menu {
+        draw_buttons(frame, chat_area, menu, colors);
+    }
+    if let Some(notice) = &app.notice {
+        draw_notice(frame, chat_area, notice, colors);
+    }
+    if let Some(menu) = &app.pin_menu {
+        draw_pin(frame, chat_area, menu, colors);
+    }
+    if let Some(menu) = &app.timer_menu {
+        let current = app.chats.auto_delete(menu.chat_id);
+        let with = app.chats.title(menu.chat_id).unwrap_or_default();
+        draw_timer(frame, chat_area, menu, with, current, colors);
+    }
+    if let Some(key) = &app.key_view {
+        draw_key(frame, chat_area, key, colors);
+    }
+    if let Some(chat_info) = &app.chat_info {
+        let names = messages::Names {
+            users: &app.users,
+            chats: &app.chats,
+        };
+        info::draw(frame, chat_area, chat_info, &names, colors);
+    }
+    if let Some(text_select) = &mut app.text_select {
+        select::draw(frame, chat_area, text_select, colors);
+    }
+    if let (Some(menu), Some(open)) = (&app.pinned_menu, &app.open) {
+        let names = messages::Names {
+            users: &app.users,
+            chats: &app.chats,
+        };
+        draw_pinned(frame, chat_area, menu, open, &names, colors);
+    }
+    if app.media_menu.is_some() {
+        draw_media(frame, chat_area, app, colors);
+    }
+    if let Some(menu) = &mut app.react_menu {
+        let yours: Vec<String> = app
+            .open
+            .iter()
+            .flat_map(|o| o.your_emoji(menu.message_id))
+            .map(|(_, emoji)| emoji)
+            .collect();
+        let yours: Vec<&str> = yours.iter().map(String::as_str).collect();
+        draw_react(frame, chat_area, menu, &yours, colors);
+    }
+    if let Some(picker) = &mut app.picker {
+        let names = messages::Names {
+            users: &app.users,
+            chats: &app.chats,
+        };
+        draw_picker(frame, chat_area, picker, &names, colors);
+    }
+    if let Some(view) = &mut app.photo_view {
+        viewer::draw(frame, body, view, &mut app.images, colors);
+    }
+    if let Some(view) = &mut app.video_view {
+        let font = app.images.font_size();
+        crate::video::VideoView::draw(view, frame, body, font, colors);
+    }
+    if let Some(confirm) = &app.confirm {
+        draw_confirm(frame, chat_area, confirm, colors);
+    }
+    if let Some(menu) = &mut app.settings_menu {
+        draw_settings(
+            frame,
+            menu,
+            &app.settings,
+            &app.themes,
+            &app.sounds,
+            app.over_ssh,
+            colors,
+        );
+    }
+    if let (Some(elapsed), Some(under)) = (fading, under) {
+        motion::fade_in(frame.buffer_mut(), &under, elapsed);
+    }
+    if let Some(toast) = &app.toast {
+        let out = match app.slides_toast() {
+            true => crate::motion::toast_out(toast.shown, toast.until, now),
+            false => 0.0,
+        };
+        draw_toast(frame, toast, out, colors);
+    }
+}
+
+/// The toast: bottom right, just above the status bar. `out` of the way
+/// (0 to 1) out of sight to the right, as it slides in and out.
+fn draw_toast(frame: &mut Frame, toast: &Toast, out: f32, colors: &Colors) {
+    let area = frame.area();
+    let rows = if toast.detail.is_empty() { 1 } else { 2 };
+    let text = toast.title.width().max(toast.detail.width()) as u16;
+    let width = (text + 6).clamp(24, 50).min(area.width);
+    let height = (rows + 2).min(area.height.saturating_sub(1));
+    let rect = Rect {
+        x: area.right().saturating_sub(width + 1).max(area.x),
+        y: area.bottom().saturating_sub(height + 1),
+        width,
+        height,
+    };
+    let block = bordered(colors)
+        .border_style(Style::new().fg(colors.success))
+        .style(popup_style(colors));
+    let inner_width = (block.inner(rect).width as usize).saturating_sub(3);
+    let mut lines = vec![Line::from(vec![
+        Span::from(" ✓ ").fg(colors.success).bold(),
+        Span::from(toast.title.clone()).bold(),
+    ])];
+    if !toast.detail.is_empty() {
+        lines.push(
+            Line::from(format!("   {}", truncate(&toast.detail, inner_width))).fg(colors.subtle),
+        );
+    }
+    // Drawn aside whole, then as much of it as is still in the window,
+    // moved right by `out` of its width and the gap after it.
+    let mut drawn = Buffer::empty(Rect { x: 0, y: 0, ..rect });
+    Paragraph::new(lines)
+        .block(block)
+        .render(drawn.area, &mut drawn);
+    let x = rect.x + (out * f32::from(width + 1)).round() as u16;
+    let shown = Rect {
+        x,
+        width: area.right().saturating_sub(x).min(width),
+        ..rect
+    };
+    if shown.is_empty() {
+        return;
+    }
+    frame.render_widget(Cover, shown);
+    let buf = frame.buffer_mut();
+    for dy in 0..shown.height {
+        for dx in 0..shown.width {
+            buf[(shown.x + dx, shown.y + dy)] = drawn[(dx, dy)].clone();
+        }
+        // A two-column character cut by the window's edge would wrap onto
+        // the next row in the terminal and stay there, unknown to the diff.
+        let last = &mut buf[(shown.right() - 1, shown.y + dy)];
+        if shown.width < width && last.symbol().width() > 1 {
+            last.set_symbol(" ");
+        }
+    }
+}
+
+/// The `d` popup over the message pane: the message, then how to delete it.
+fn draw_delete(frame: &mut Frame, area: Rect, menu: &DeleteMenu, colors: &Colors) {
+    let rows = menu.choices.len().max(1) as u16;
+    let width = ((menu.snippet.width() + 6).clamp(40, 60) as u16).min(area.width);
+    // Borders, the message and a gap, then the choices.
+    let popup = center(area, width, rows + 4);
+    let block = popup_block(
+        lang::t(" Delete message "),
+        lang::t(" `Enter` delete · `Esc` cancel "),
+        colors,
+    );
+    let inner = block.inner(popup);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(block, popup);
+
+    let [message, _, list] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(inner);
+    let text_width = (inner.width as usize).saturating_sub(3);
+    frame.render_widget(
+        Line::from(vec![
+            Span::from(" ▎ ").fg(colors.error),
+            Span::from(truncate(&menu.snippet, text_width)),
+        ]),
+        message,
+    );
+    if menu.choices.is_empty() {
+        let checking = lang::t(" Checking…");
+        frame.render_widget(Line::from(checking).fg(colors.muted), list);
+        return;
+    }
+    let items: Vec<ListItem> = menu
+        .choices
+        .iter()
+        .enumerate()
+        .map(|(i, choice)| {
+            let bar = if i == menu.selected {
+                Span::from("▌").fg(colors.accent)
+            } else {
+                Span::from(" ")
+            };
+            ListItem::new(Line::from(vec![
+                bar,
+                Span::from(format!("{} ", i + 1)).fg(colors.muted),
+                Span::from(choice.label()).fg(colors.error),
+            ]))
+        })
+        .collect();
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(Style::new().bg(colors.selection)),
+        list,
+        &mut ListState::default().with_selected(Some(menu.selected)),
+    );
+}
+
+/// Suggestions for the `@name` or `:emoji` being typed, just above the
+/// composer, with the one Tab takes marked.
+fn draw_suggestions(frame: &mut Frame, composer: Rect, completion: &Completion, colors: &Colors) {
+    let longest = completion
+        .items
+        .iter()
+        .map(|s| s.label.width() + 2 + s.detail.width())
+        .max()
+        .unwrap_or(0);
+    let width = (longest as u16 + 4)
+        .clamp(24, 50)
+        .min(composer.width.saturating_sub(2));
+    let height = (completion.items.len() as u16 + 2).min(composer.y);
+    if height < 3 {
+        return;
+    }
+    let rect = Rect {
+        x: composer.x + 1,
+        y: composer.y - height,
+        width,
+        height,
+    };
+    let block = bordered(colors)
+        .title_bottom(
+            Line::from(hint_spans(
+                lang::t(" `Tab` insert "),
+                Style::new().fg(colors.muted),
+                colors,
+            ))
+            .right_aligned(),
+        )
+        .border_style(Style::new().fg(colors.accent))
+        .style(popup_style(colors));
+    let room = usize::from(block.inner(rect).width).saturating_sub(1);
+    let lines: Vec<Line> = completion
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, suggestion)| {
+            let selected = i == completion.selected;
+            let label = truncate(&suggestion.label, room);
+            let detail_room = room.saturating_sub(label.width() + 2);
+            let mut spans = vec![
+                if selected {
+                    Span::from("▌").fg(colors.accent)
+                } else {
+                    Span::from(" ")
+                },
+                Span::from(label),
+            ];
+            if detail_room > 0 && !suggestion.detail.is_empty() {
+                spans.push(Span::from("  "));
+                spans.push(Span::from(truncate(&suggestion.detail, detail_room)).fg(colors.muted));
+            }
+            let line = Line::from(spans);
+            if selected {
+                line.bg(colors.selection)
+            } else {
+                line
+            }
+        })
+        .collect();
+    frame.render_widget(Cover, rect);
+    frame.render_widget(Paragraph::new(lines).block(block), rect);
+}
+
+/// The popup Enter opens on a poll: the question, then its answers, ticked
+/// ones marked in a poll that takes several, and "Take back my vote" once
+/// you voted.
+fn draw_vote(frame: &mut Frame, area: Rect, menu: &VoteMenu, colors: &Colors) {
+    let rows = menu.rows().max(1) as u16;
+    let longest = menu
+        .answers
+        .iter()
+        .map(|a| a.width() + 10)
+        .chain([menu.question.width() + 4])
+        .max()
+        .unwrap_or(0);
+    let keys = if menu.several {
+        lang::t(" `Space` tick · `Enter` vote · `Esc` close ")
+    } else {
+        lang::t(" `Enter` vote · `Esc` close ")
+    };
+    let longest = longest.max(hint_width(keys) + 2);
+    let width = (longest.clamp(40, 60) as u16).min(area.width);
+    // Borders, the question and a gap, then the answers.
+    let popup = center(area, width, (rows + 4).min(area.height));
+    let block = popup_block(lang::t(" Vote "), keys, colors);
+    let inner = block.inner(popup);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(block, popup);
+
+    let [question, _, list] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(inner);
+    let text_width = (inner.width as usize).saturating_sub(3);
+    frame.render_widget(
+        Line::from(vec![
+            Span::from(" ▎ ").fg(colors.accent),
+            Span::from(truncate(&menu.question, text_width)),
+        ]),
+        question,
+    );
+    let answer_width = (inner.width as usize).saturating_sub(8);
+    let mut items: Vec<ListItem> = menu
+        .answers
+        .iter()
+        .enumerate()
+        .map(|(i, answer)| {
+            let bar = if i == menu.selected {
+                Span::from("▌").fg(colors.accent)
+            } else {
+                Span::from(" ")
+            };
+            let shortcut = if i < 9 {
+                format!("{} ", i + 1)
+            } else {
+                "  ".into()
+            };
+            let mut line = vec![bar, Span::from(shortcut).fg(colors.muted)];
+            if menu.several {
+                line.push(Span::from(if menu.ticked[i] { "[x] " } else { "[ ] " }));
+            }
+            line.push(Span::from(truncate(answer, answer_width)));
+            ListItem::new(Line::from(line))
+        })
+        .collect();
+    if menu.can_retract {
+        let bar = if menu.selected == menu.answers.len() {
+            Span::from("▌").fg(colors.accent)
+        } else {
+            Span::from(" ")
+        };
+        items.push(ListItem::new(Line::from(vec![
+            bar,
+            Span::from(lang::t("  Take back my vote")).fg(colors.error),
+        ])));
+    }
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(Style::new().bg(colors.selection)),
+        list,
+        &mut ListState::default().with_selected(Some(menu.selected)),
+    );
+}
+
+/// Chats the `f` and `s` popup lists at once; more scroll.
+const PICKER_ROWS: usize = 10;
+/// Width of the `f` and `s` popup.
+const PICKER_WIDTH: u16 = 56;
+
+/// The `f` (forward) and `s` (find a chat) popup over the message pane: what's
+/// forwarded, the search, and the chats it finds.
+fn draw_picker(
+    frame: &mut Frame,
+    area: Rect,
+    picker: &mut ChatPicker,
+    names: &messages::Names,
+    colors: &Colors,
+) {
+    let chats = names.chats;
+    let choices = picker.choices(chats);
+    let forwarding = picker.forwarding();
+    // Borders, what's forwarded, the search and a gap, then the list.
+    let fixed = 4 + usize::from(forwarding);
+    let visible = choices
+        .len()
+        .clamp(1, PICKER_ROWS)
+        .min(usize::from(area.height).saturating_sub(fixed).max(1));
+    let popup = center(area, PICKER_WIDTH.min(area.width), (visible + fixed) as u16);
+    let (title, keys, placeholder) = match &picker.purpose {
+        Purpose::Forward { .. } => (
+            lang::t(" Forward to "),
+            lang::t(" `Enter` forward · `Esc` cancel "),
+            lang::t("type to find a chat"),
+        ),
+        Purpose::Open => (
+            lang::t(" Find a chat or person "),
+            lang::t(" `Enter` open · `Esc` cancel "),
+            lang::t("a name, @username or t.me link"),
+        ),
+    };
+    let mut title = vec![Span::from(title)];
+    if picker.searching {
+        title.push(Span::from(lang::t("· searching… ")).fg(colors.muted));
+    }
+    let block = popup_block(Line::from(title), keys, colors);
+    let inner = block.inner(popup);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(block, popup);
+
+    let [about, search, _, list] = Layout::vertical([
+        Constraint::Length(u16::from(forwarding)),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(inner);
+    let text_width = (inner.width as usize).saturating_sub(4);
+    if let Purpose::Forward { snippet, .. } = &picker.purpose {
+        let line = Line::from(vec![
+            Span::from(" ▎ ").fg(colors.accent),
+            Span::from(truncate(snippet, text_width)),
+        ]);
+        frame.render_widget(line, about);
+    }
+    let mut query = vec![Span::from(" / ").fg(colors.search).bold()];
+    if picker.query.is_empty() {
+        query.push(Span::from(" ").reversed());
+        query.push(Span::from(placeholder).fg(colors.muted));
+    } else {
+        query.push(Span::from(truncate_start(&picker.query, text_width)));
+        query.push(Span::from(" ").reversed());
+    }
+    frame.render_widget(Line::from(query), search);
+
+    if choices.is_empty() {
+        let empty = match () {
+            _ if picker.searching => lang::t(" Searching Telegram…"),
+            _ if picker.query.trim().is_empty() => lang::t(" No chats yet"),
+            _ => lang::t(" Nothing found"),
+        };
+        frame.render_widget(Line::from(empty).fg(colors.muted), list);
+        return;
+    }
+    let cursor = picker.selected(&choices);
+    // Scroll just far enough to keep the cursor in view.
+    let max_scroll = choices.len().saturating_sub(visible);
+    picker.scroll = picker
+        .scroll
+        .clamp(cursor.saturating_sub(visible - 1), cursor)
+        .min(max_scroll);
+    let width = usize::from(list.width).saturating_sub(2);
+    let lines: Vec<Line> = choices
+        .iter()
+        .enumerate()
+        .skip(picker.scroll)
+        .take(visible)
+        .map(|(i, choice)| {
+            let selected = i == cursor;
+            let (title, style, badge, detail) = match choice {
+                Choice::Chat(id) => {
+                    let secret = chats.is_secret(*id);
+                    let detail = match chats.username(*id) {
+                        // Its title is the same as the other chat's.
+                        _ if secret => lang::t("secret chat").into(),
+                        Some(name) => format!("@{name}"),
+                        None if !chats.listed(*id) => lang::t("public").into(),
+                        None => String::new(),
+                    };
+                    (
+                        chats
+                            .title(*id)
+                            .unwrap_or(lang::tc("thing", "Unknown"))
+                            .to_string(),
+                        title_style(chats, *id, colors),
+                        chats.badge(*id),
+                        detail,
+                    )
+                }
+                Choice::User(id) => (
+                    names.get(Sender::User(*id)),
+                    Style::new(),
+                    None,
+                    chats
+                        .user_username(*id)
+                        .map_or(lang::t("contact").into(), |name| format!("@{name}")),
+                ),
+                Choice::Username(name) => (
+                    format!("{} @{name}", lang::t("Open")),
+                    Style::new().fg(colors.accent),
+                    None,
+                    String::new(),
+                ),
+                Choice::Link(link) => (
+                    format!("{} {link}", lang::t("Open")),
+                    Style::new().fg(colors.accent),
+                    None,
+                    String::new(),
+                ),
+            };
+            let badge = badge.map(|b| badge_span(b, colors));
+            let badge_w = badge.as_ref().map_or(0, |b| b.content.width());
+            let secret = matches!(choice, Choice::Chat(id) if chats.is_secret(*id));
+            let lock_w = if secret { LOCK_WIDTH } else { 0 };
+            // The detail takes up to half the row, the title what's left.
+            let room = width.saturating_sub(badge_w + lock_w);
+            let detail = truncate(&detail, room / 2);
+            let detail_w = if detail.is_empty() {
+                0
+            } else {
+                detail.width() + 2
+            };
+            let title = truncate(&title, room.saturating_sub(detail_w));
+            let used = lock_w + title.width() + badge_w;
+            let mut spans = vec![if selected {
+                Span::from("▌").fg(colors.accent)
+            } else {
+                Span::from(" ")
+            }];
+            if secret {
+                spans.extend(lock_spans(colors));
+            }
+            spans.push(Span::styled(title, style));
+            spans.extend(badge);
+            if !detail.is_empty() {
+                let gap = width.saturating_sub(used + detail.width()).max(2);
+                spans.push(Span::from(" ".repeat(gap)));
+                spans.push(Span::from(detail).fg(colors.muted));
+            }
+            let line = Line::from(spans);
+            if selected {
+                line.bg(colors.selection)
+            } else {
+                line
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), list);
+    if max_scroll > 0 {
+        let mut state = ScrollbarState::new(max_scroll).position(picker.scroll);
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(None)
+                .end_symbol(None)
+                .thumb_style(colors.accent)
+                .track_style(colors.border),
+            list,
+            &mut state,
+        );
+    }
+}
+
+/// Rows of emoji the `R` popup shows at once; more scroll.
+const REACT_ROWS: usize = 6;
+/// Width of the `R` popup, with room for its key hints and most emoji names.
+const REACT_WIDTH: u16 = 44;
+
+/// The `R` popup over the message pane: the message (or the search), a grid
+/// of emoji with yours filled in, and the name of the one under the cursor.
+fn draw_react(
+    frame: &mut Frame,
+    area: Rect,
+    menu: &mut ReactMenu,
+    yours: &[&str],
+    colors: &Colors,
+) {
+    // Owned, since drawing moves `menu.scroll`.
+    let shown: Vec<String> = menu.shown().into_iter().map(String::from).collect();
+    let current = shown.get(menu.selected).map(String::as_str);
+    let columns = reactions::COLUMNS;
+    let rows = shown.len().div_ceil(columns).max(1);
+    // With reactions of yours, and not searching (where X is typed), a row
+    // says X takes them back, so it's known outside the popup too.
+    let hint = !yours.is_empty() && menu.query.is_none();
+    // Borders, the message or search and a gap, the grid, a gap and the name.
+    let fixed = 6 + usize::from(hint);
+    let visible = rows
+        .min(REACT_ROWS)
+        .min(usize::from(area.height).saturating_sub(fixed).max(1));
+    let popup = center(area, REACT_WIDTH.min(area.width), (visible + fixed) as u16);
+    let enter = match current {
+        Some(e) if yours.contains(&e) => lang::t("`Enter` take back"),
+        _ => lang::t("`Enter` react"),
+    };
+    let keys = match menu.query {
+        Some(_) => format!(" {enter} · `Esc` {} ", lang::t("back")),
+        None => format!(
+            " `/` {} · {enter} · `Esc` {} ",
+            lang::t("search"),
+            lang::t("close")
+        ),
+    };
+    let block = popup_block(lang::t(" React "), &keys, colors);
+    let inner = block.inner(popup);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(block, popup);
+
+    let [top, _, grid, _, name, hint_row] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(visible as u16),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(u16::from(hint)),
+    ])
+    .areas(inner);
+    if hint {
+        let line = Line::from(vec![
+            Span::from(" X").fg(colors.accent).bold(),
+            Span::from(lang::t(" removes all yours, also in the chat")).fg(colors.muted),
+        ]);
+        frame.render_widget(line, hint_row);
+    }
+    let text_width = (inner.width as usize).saturating_sub(4);
+    let top_line = match &menu.query {
+        Some(query) => Line::from(vec![
+            Span::from(" / ").fg(colors.search).bold(),
+            Span::from(truncate(query, text_width)),
+            Span::from(" ").reversed(),
+        ]),
+        None => Line::from(vec![
+            Span::from(" ▎ ").fg(colors.accent),
+            Span::from(truncate(&menu.snippet, text_width)),
+        ]),
+    };
+    frame.render_widget(top_line, top);
+
+    if menu.choices.is_none() {
+        frame.render_widget(Line::from(lang::t(" Loading…")).fg(colors.muted), grid);
+        return;
+    }
+    let Some(current) = current else {
+        let none = lang::t(" No emoji by that name");
+        frame.render_widget(Line::from(none).fg(colors.muted), grid);
+        return;
+    };
+    // Each emoji takes four columns: itself and the cursor's brackets. One
+    // more on the right for the scroll bar.
+    let [grid] = Layout::horizontal([Constraint::Length((columns * 4 + 1) as u16)])
+        .flex(Flex::Center)
+        .areas(grid);
+    let row = menu.selected / columns;
+    // Scroll just far enough to keep the cursor's row in view.
+    let max_scroll = rows.saturating_sub(visible);
+    menu.scroll = menu
+        .scroll
+        .clamp(row.saturating_sub(visible - 1), row)
+        .min(max_scroll);
+    let lines: Vec<Line> = shown
+        .chunks(columns)
+        .enumerate()
+        .skip(menu.scroll)
+        .take(visible)
+        .map(|(r, emoji)| {
+            let mut spans = Vec::new();
+            for (c, e) in emoji.iter().enumerate() {
+                let at = r * columns + c;
+                let mut style = Style::new();
+                if yours.contains(&e.as_str()) {
+                    style = style.bg(colors.your_reaction);
+                } else if at == menu.selected {
+                    style = style.bg(colors.selection);
+                }
+                let (open, close) = if at == menu.selected {
+                    ("[", "]")
+                } else {
+                    (" ", " ")
+                };
+                let bracket = style.fg(colors.accent).bold();
+                let shown = reactions::shown(e);
+                let pad = " ".repeat(2usize.saturating_sub(shown.width()));
+                spans.push(Span::styled(open, bracket));
+                spans.push(Span::styled(shown + &pad, style));
+                spans.push(Span::styled(close, bracket));
+            }
+            Line::from(spans)
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), grid);
+    if max_scroll > 0 {
+        let mut state = ScrollbarState::new(max_scroll).position(menu.scroll);
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(None)
+                .end_symbol(None)
+                .thumb_style(colors.accent)
+                .track_style(colors.border),
+            grid,
+            &mut state,
+        );
+    }
+
+    // What the emoji under the cursor is called, to search for it next time.
+    if let Some(found) = reactions::about(current) {
+        let code = found
+            .shortcode()
+            .map_or(String::new(), |c| format!("  :{c}:"));
+        let width = usize::from(name.width).saturating_sub(1);
+        let line = Line::from(vec![
+            Span::from(" "),
+            Span::from(truncate(found.name(), width)),
+            Span::from(code).fg(colors.muted),
+        ]);
+        frame.render_widget(line, name);
+    }
+}
+
+/// The `?` popup, centered on the screen: a tab with every shortcut, and one
+/// with the settings.
+fn draw_settings(
+    frame: &mut Frame,
+    menu: &mut SettingsMenu,
+    settings: &Settings,
+    themes: &Themes,
+    sounds: &Sounds,
+    over_ssh: bool,
+    colors: &Colors,
+) {
+    let area = frame.area();
+    // Both tabs get the same size, so the tabs don't move when switching.
+    let width = (help::width() as u16 + 2).min(area.width.saturating_sub(2));
+    let height = (help::height() as u16 + 2).min(area.height.saturating_sub(2));
+    let popup = center(area, width, height);
+    let tab = |label: &'static str, active: bool| {
+        if active {
+            pill(
+                Span::from(label).fg(colors.bg).bg(colors.accent).bold(),
+                Style::new(),
+                colors,
+            )
+        } else {
+            vec![Span::from(label).fg(colors.muted)]
+        }
+    };
+    let shortcuts_tab = tab(lang::t(" Shortcuts "), menu.tab == HelpTab::Shortcuts);
+    let settings_tab = tab(lang::t(" Settings "), menu.tab == HelpTab::Settings);
+    // Where each label lands on the top border, after the corner and a space.
+    let width_of = |spans: &[Span]| spans.iter().map(|s| s.width() as u16).sum::<u16>();
+    let shortcuts_from = popup.x + 2;
+    let shortcuts_to = shortcuts_from + width_of(&shortcuts_tab);
+    let settings_to = shortcuts_to + 1 + width_of(&settings_tab);
+    let tab_columns = [
+        (shortcuts_from, shortcuts_to),
+        (shortcuts_to + 1, settings_to),
+    ];
+    let mut tabs = vec![Span::from(" ")];
+    tabs.extend(shortcuts_tab);
+    tabs.push(Span::from(" "));
+    tabs.extend(settings_tab);
+    tabs.push(Span::from(" "));
+    let tabs = Line::from(tabs);
+    let keys = match menu.tab {
+        HelpTab::Shortcuts => lang::t(" `j/k` scroll · `Tab` settings · `Esc` close "),
+        HelpTab::Settings if menu.selected >= SettingsMenu::SOUNDS => {
+            lang::t(" `Enter` or `Space` use · `Tab` shortcuts · `Esc` close ")
+        }
+        HelpTab::Settings => lang::t(" `Enter` or `Space` change · `Tab` shortcuts · `Esc` close "),
+    };
+    let block = popup_block(tabs, keys, colors);
+    let inner = block.inner(popup);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(block, popup);
+    if menu.tab == HelpTab::Shortcuts {
+        help::draw(frame, inner, &mut menu.scroll, colors);
+        menu.drawn = crate::mouse::Popup {
+            area: popup,
+            tabs: tab_columns,
+            list: inner,
+            rows: Vec::new(),
+        };
+        return;
+    }
+
+    let row = |i: usize, mark: String, label: Span<'static>| {
+        let selected = i == menu.selected;
+        let bar = if selected {
+            Span::from("▌").fg(colors.accent)
+        } else {
+            Span::from(" ")
+        };
+        let line = Line::from(vec![bar, Span::from(mark).fg(colors.accent), label]);
+        if selected {
+            line.style(Style::new().bg(colors.selection))
+        } else {
+            line
+        }
+    };
+    let heading = |text: &'static str| Line::from(text).fg(colors.muted).bold();
+    let check = |on: bool| if on { " [✓] " } else { " [ ] " };
+    let first_theme = SettingsMenu::themes(sounds);
+    let last_row = first_theme + themes.list.len() - 1;
+    // Rows wrap rather than run past the popup's edge, each under its own
+    // label: the bar and the scrollbar take a column each.
+    let room = usize::from(inner.width).saturating_sub(2);
+    // The line the cursor is on, and the last one to show with it.
+    let mut lines = Vec::new();
+    let (mut cursor, mut cursor_end) = (0, 0);
+    // The lines each setting's row takes, for the mouse.
+    let mut owners: Vec<(std::ops::Range<usize>, usize)> = Vec::new();
+    let mut add = |lines: &mut Vec<Line<'static>>, i: usize, mark: &'static str, label: &str| {
+        let start = lines.len();
+        let width = room.saturating_sub(mark.width()).max(1);
+        for (n, (piece, _)) in messages::wrap(label, width).into_iter().enumerate() {
+            let lead = match n {
+                0 => mark.to_string(),
+                _ => " ".repeat(mark.width()),
+            };
+            lines.push(row(i, lead, Span::from(piece)));
+        }
+        if i == menu.selected {
+            (cursor, cursor_end) = (start, lines.len() - 1);
+        }
+        owners.push((start..lines.len(), i));
+        start..lines.len()
+    };
+    // A muted line of its own, wrapped the same way.
+    let note = |lines: &mut Vec<Line<'static>>, text: &str| {
+        for (piece, _) in messages::wrap(text.trim_start(), room.max(1)) {
+            lines.push(Line::from(format!(" {piece}")).fg(colors.muted));
+        }
+    };
+    // Each language by its own name, so it's found whichever is set.
+    let dot = |on: bool| if on { " ● " } else { " ○ " };
+    lines.push(heading(lang::t(" Language")));
+    for (i, language) in lang::Lang::ALL.into_iter().enumerate() {
+        let mark = dot(settings.lang() == language);
+        add(
+            &mut lines,
+            SettingsMenu::LANGUAGE + i,
+            mark,
+            language.name(),
+        );
+    }
+    lines.push(Line::default());
+    lines.push(heading(lang::t(" Notifications")));
+    add(
+        &mut lines,
+        SettingsMenu::NOTIFICATIONS,
+        check(settings.notifications != Notifications::Off),
+        lang::t("New messages, while tuigram is in the background"),
+    );
+    lines.push(Line::default());
+    lines.push(heading(lang::t(" Chat list")));
+    add(
+        &mut lines,
+        SettingsMenu::CHAT_GAPS,
+        check(settings.chat_gaps),
+        lang::t("A gap between chats"),
+    );
+    add(
+        &mut lines,
+        SettingsMenu::LIST_RIGHT,
+        check(settings.chat_list_side == Side::Right),
+        lang::t("On the right side of the window"),
+    );
+    lines.push(Line::default());
+    lines.push(heading(lang::t(" Messages")));
+    add(
+        &mut lines,
+        SettingsMenu::BLOCK_GAPS,
+        check(settings.block_gaps),
+        lang::t("A gap between messages in a row from one person"),
+    );
+    let size = match settings.video_note_size {
+        VideoNoteSize::Small => lang::t(" [small] "),
+        VideoNoteSize::Medium => lang::t(" [medium] "),
+        VideoNoteSize::Large => lang::t(" [large] "),
+    };
+    add(
+        &mut lines,
+        SettingsMenu::VIDEO_SIZE,
+        size,
+        lang::t("Video messages play on Space"),
+    );
+    lines.push(Line::default());
+    lines.push(heading(lang::t(" Look")));
+    add(
+        &mut lines,
+        SettingsMenu::CORNERS,
+        check(colors.rounded),
+        lang::t("Round corners (turn off if they look broken)"),
+    );
+    add(
+        &mut lines,
+        SettingsMenu::PILLS,
+        check(colors.pills),
+        lang::t("Round pills (needs a Nerd Font)"),
+    );
+    add(
+        &mut lines,
+        SettingsMenu::ANIMATIONS,
+        check(settings.animations),
+        lang::t("Animations (lights on focus, popups, toasts, new messages)"),
+    );
+    lines.push(Line::default());
+    lines.push(heading(lang::t(" Composer")));
+    add(
+        &mut lines,
+        SettingsMenu::AFTER_SEND,
+        check(settings.normal_after_send),
+        lang::t("Back to Normal mode after sending a message"),
+    );
+    add(
+        &mut lines,
+        SettingsMenu::WRAP_COMPOSER,
+        check(settings.wrap_composer),
+        lang::t("Wrap long lines onto the next row"),
+    );
+    lines.push(Line::default());
+    lines.push(heading(lang::t(" Secret chats")));
+    add(
+        &mut lines,
+        SettingsMenu::SECRET_CHATS,
+        check(settings.accept_secret_chats),
+        lang::t("Take the ones others start here, not on your phone"),
+    );
+    lines.push(Line::default());
+    lines.push(heading(lang::t(" Sound for new messages")));
+    if over_ssh {
+        note(
+            &mut lines,
+            lang::t(" Not played over SSH: it would play on the other computer"),
+        );
+    }
+    add(
+        &mut lines,
+        SettingsMenu::SOUND_FOCUSED,
+        check(settings.sound_when_focused),
+        lang::t("Also while tuigram's window is focused"),
+    );
+    // The dot marks the sound in use.
+    let picked = settings.notification_sound.as_deref();
+    add(
+        &mut lines,
+        SettingsMenu::SOUNDS,
+        dot(picked.is_none()),
+        lang::t("None"),
+    );
+    for (i, sound) in sounds.list.iter().enumerate() {
+        let mark = dot(picked == Some(sound.id.as_str()));
+        add(&mut lines, SettingsMenu::SOUNDS + 1 + i, mark, &sound.label);
+    }
+    if let Some(dir) = &sounds.dir {
+        lines.push(Line::default());
+        note(
+            &mut lines,
+            lang::t(" Your own sounds, WAV or Ogg Opus, go in"),
+        );
+        note(&mut lines, &short_path(dir));
+    }
+    let sounds_end = lines.len() - 1;
+    lines.push(Line::default());
+    lines.push(heading(lang::t(" Theme")));
+    for (i, theme) in themes.list.iter().enumerate() {
+        // The dot marks the theme in use.
+        let mark = if theme.id == settings.theme {
+            " ● "
+        } else {
+            " ○ "
+        };
+        let drawn = add(&mut lines, first_theme + i, mark, &theme.label);
+        // One that can't be used is dimmed; picking it says why.
+        if theme.colors.is_err() {
+            for line in &mut lines[drawn] {
+                if let Some(label) = line.spans.last_mut() {
+                    label.style = label.style.fg(colors.muted);
+                }
+            }
+        }
+    }
+    if let Some(dir) = &themes.dir {
+        lines.push(Line::default());
+        note(&mut lines, lang::t(" Your own themes go in"));
+        note(&mut lines, &short_path(dir));
+    }
+    // On the last sound or theme, the lines after it show too.
+    if menu.selected == first_theme - 1 {
+        cursor_end = sounds_end;
+    }
+    if menu.selected == last_row {
+        cursor_end = lines.len() - 1;
+    }
+
+    // Scrolled as little as keeps the cursor in view, with the line above
+    // it: the heading, for the first row of a group.
+    let rows = usize::from(inner.height);
+    let scroll = &mut menu.settings_scroll;
+    *scroll = (*scroll).min(cursor.saturating_sub(1));
+    if cursor_end >= *scroll + rows {
+        *scroll = cursor_end + 1 - rows;
+    }
+    let max = lines.len().saturating_sub(rows);
+    *scroll = (*scroll).min(max);
+    frame.render_widget(Paragraph::new(lines).scroll((*scroll as u16, 0)), inner);
+    scrollbar(frame, inner, max, *scroll, colors);
+    let first = *scroll;
+    let rows = (first..first + rows)
+        .map(|line| {
+            owners
+                .iter()
+                .find(|(lines, _)| lines.contains(&line))
+                .map(|&(_, i)| i)
+        })
+        .collect();
+    menu.drawn = crate::mouse::Popup {
+        area: popup,
+        tabs: tab_columns,
+        list: inner,
+        rows,
+    };
+}
+
+/// A scrollbar down the right of `area`, for a list scrolled `position` rows
+/// of the most it can be, `max`. None if it all fits.
+fn scrollbar(frame: &mut Frame, area: Rect, max: usize, position: usize, colors: &Colors) {
+    if max == 0 {
+        return;
+    }
+    let mut state = ScrollbarState::new(max).position(position);
+    frame.render_stateful_widget(
+        Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .thumb_style(colors.accent)
+            .track_style(colors.border),
+        area,
+        &mut state,
+    );
+}
+
+/// `path` with the home folder written `~`, to keep it short.
+fn short_path(path: &std::path::Path) -> String {
+    let path = match dirs::home_dir().and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) => std::path::Path::new("~").join(rest),
+        None => path.to_path_buf(),
+    };
+    text::clean(&path.display().to_string())
+}
+
+/// Rows one line of a [`Confirm`] may wrap onto: enough for tuigram's own
+/// sentences, while a sender's long name or link text can't push what
+/// follows out of the popup.
+const CONFIRM_LINE_ROWS: usize = 3;
+
+/// The "are you sure" popup over the message pane, for a file that could
+/// run code, a link that hides where it goes, a chat to join or a proxy.
+/// Long lines wrap, so a warning is read in full.
+fn draw_confirm(frame: &mut Frame, area: Rect, confirm: &Confirm, colors: &Colors) {
+    // Wide enough for "The text says: ", so what follows lines up.
+    const LABEL: usize = 15;
+    let title = format!(" {} ", confirm.title);
+    let verdict = confirm.badge.map(|badge| match badge {
+        Badge::Scam => lang::t("Telegram marks it as a SCAM"),
+        Badge::Fake => lang::t("Telegram marks it as FAKE: it poses as someone else"),
+        Badge::Official => lang::t("Verified by Telegram ✓"),
+    });
+    let site_width = confirm
+        .site
+        .as_ref()
+        .map_or(0, |site| LABEL + site.host.width());
+    let longest = confirm
+        .lines
+        .iter()
+        .map(|l| l.width())
+        .chain(verdict.map(|v| v.width()))
+        .max()
+        .unwrap_or(0);
+    let keys = format!(
+        " `y` {} · `Esc` {} ",
+        confirm.action.verb(),
+        lang::t("cancel")
+    );
+    let width = (longest.max(title.width()).max(site_width) as u16 + 4)
+        .max(hint_width(&keys) as u16 + 2)
+        .min(area.width)
+        .max(40.min(area.width));
+    let border = match confirm.badge {
+        Some(Badge::Scam | Badge::Fake) => colors.error,
+        _ => colors.warning,
+    };
+    let block = popup_block(title, &keys, colors).border_style(Style::new().fg(border));
+    let room = (block.inner(Rect::new(0, 0, width, 2)).width as usize).saturating_sub(2);
+    let mut lines: Vec<Line> = Vec::new();
+    // What Telegram says about the chat goes first, on a line of its own,
+    // so a long name can't push it out of sight or pose as it.
+    if let (Some(verdict), Some(badge)) = (verdict, confirm.badge) {
+        let style = match badge {
+            Badge::Scam | Badge::Fake => Style::new().fg(colors.error).bold(),
+            Badge::Official => Style::new().fg(colors.accent),
+        };
+        lines.push(Line::styled(format!(" {}", truncate(verdict, room)), style));
+    }
+    // The site goes right after what the text says, on one row, and keeps
+    // its end: a long host can only hide the part a sender made up.
+    let site = confirm.site.as_ref().map(|site| {
+        let host = truncate_start(&site.host, room.saturating_sub(LABEL));
+        Line::from(format!(" {:<LABEL$}{host}", site.label))
+    });
+    let mut site = site.into_iter();
+    for (i, line) in confirm.lines.iter().enumerate() {
+        for row in confirm_rows(line, room) {
+            lines.push(Line::from(format!(" {row}")));
+        }
+        if i == 0 {
+            lines.extend(site.by_ref());
+        }
+    }
+    lines.extend(site);
+    let popup = center(area, width, lines.len() as u16 + 2);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
+/// `line` wrapped to `room` columns, on at most [`CONFIRM_LINE_ROWS`] rows,
+/// the last ending in `…` if that cut it.
+fn confirm_rows(line: &str, room: usize) -> Vec<String> {
+    let room = room.max(1);
+    let mut rows: Vec<String> = messages::wrap(line, room)
+        .into_iter()
+        .map(|(row, _)| row)
+        .collect();
+    if rows.len() > CONFIRM_LINE_ROWS {
+        rows.truncate(CONFIRM_LINE_ROWS);
+        if let Some(last) = rows.last_mut() {
+            while last.width() + 1 > room && last.pop().is_some() {}
+            last.push('…');
+        }
+    }
+    rows
+}
+
+/// The popup Enter opens on a bot's message: the message on a line, then
+/// its buttons as the bot laid them out, a row of the popup for each row of
+/// buttons, then the message's file and links. Buttons only Telegram's own
+/// apps can press are greyed out. Under them, what Enter does, in full: a
+/// button's words are cut to fit, and a reply button sends all of its own.
+fn draw_buttons(frame: &mut Frame, area: Rect, menu: &ButtonMenu, colors: &Colors) {
+    let widest = menu
+        .rows
+        .iter()
+        .map(|row| row.iter().map(|b| b.label.width() + 3).sum::<usize>())
+        .chain([menu.snippet.width().min(60) + 3])
+        .max()
+        .unwrap_or(0);
+    let width = ((widest + 4).clamp(36, 76) as u16).min(area.width);
+    let about = menu.current().map_or(String::new(), |b| b.describe());
+    let about = messages::wrap(&about, usize::from(width.saturating_sub(5)).max(1));
+    let about_rows = about.len().min(MAX_ABOUT_ROWS) as u16;
+    // Borders, the message and a gap, the buttons, a gap and what Enter does.
+    let height = (menu.rows.len() as u16 + 5 + about_rows).min(area.height);
+    let popup = center(area, width, height);
+    let (title, keys) = if menu.reply {
+        (
+            lang::t(" Reply buttons "),
+            lang::t(" `Enter` send · `Esc` close "),
+        )
+    } else {
+        (
+            lang::t(" Buttons "),
+            lang::t(" `Enter` press · `Esc` close "),
+        )
+    };
+    let block = popup_block(title, keys, colors);
+    let inner = block.inner(popup);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(block, popup);
+
+    let [snippet, _, list, _, below] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Length(about_rows),
+    ])
+    .areas(inner);
+    frame.render_widget(
+        Line::from(vec![
+            Span::from(" ▎ ").fg(colors.accent),
+            Span::from(truncate(
+                &menu.snippet,
+                (inner.width as usize).saturating_sub(3),
+            )),
+        ]),
+        snippet,
+    );
+    // The last row says there's more, rather than cutting it off silently.
+    let more = about.len() > MAX_ABOUT_ROWS;
+    let lines: Vec<Line> = about
+        .into_iter()
+        .take(MAX_ABOUT_ROWS)
+        .enumerate()
+        .map(|(i, (line, _))| {
+            let line = if more && i + 1 == MAX_ABOUT_ROWS {
+                format!("{line} …")
+            } else {
+                line
+            };
+            Line::from(format!(" {line}")).fg(colors.subtle)
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), below);
+    // Scrolled so the cursor's row shows.
+    let shown = usize::from(list.height).max(1);
+    let first = (menu.row + 1).saturating_sub(shown);
+    let cells = Rect {
+        x: list.x + 1,
+        width: list.width.saturating_sub(2),
+        ..list
+    };
+    for (i, row) in menu.rows.iter().enumerate().skip(first).take(shown) {
+        let area = Rect {
+            y: cells.y + (i - first) as u16,
+            height: 1,
+            ..cells
+        };
+        let look = |j, button: &crate::buttons::Button| {
+            let muted = Style::new().fg(colors.muted);
+            if (i, j) == (menu.row, menu.col) {
+                let on = Style::new().fg(colors.bg).bg(colors.accent).bold();
+                (on, on)
+            } else if button.works() {
+                (muted, Style::new().fg(colors.fg))
+            } else {
+                (muted, muted)
+            }
+        };
+        let spans = messages::button_row(row, area.width.into(), Style::new(), look);
+        frame.render_widget(Line::from(spans), area);
+    }
+}
+
+/// Rows under the bot button popup's buttons for what Enter does.
+const MAX_ABOUT_ROWS: usize = 6;
+
+/// The `P` popup: the message, then how to pin it.
+fn draw_pin(frame: &mut Frame, area: Rect, menu: &PinMenu, colors: &Colors) {
+    let rows = menu.choices.len().max(1) as u16;
+    let width = ((menu.snippet.width() + 6).clamp(40, 60) as u16).min(area.width);
+    // Borders, the message and a gap, then the choices.
+    let popup = center(area, width, rows + 4);
+    let block = popup_block(
+        lang::t(" Pin message "),
+        lang::t(" `Enter` pin · `Esc` cancel "),
+        colors,
+    );
+    let inner = block.inner(popup);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(block, popup);
+
+    let [message, _, list] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(inner);
+    let text_width = (inner.width as usize).saturating_sub(3);
+    frame.render_widget(
+        Line::from(vec![
+            Span::from(" ▎ ").fg(colors.accent),
+            Span::from(truncate(&menu.snippet, text_width)),
+        ]),
+        message,
+    );
+    if menu.choices.is_empty() {
+        let checking = lang::t(" Checking…");
+        frame.render_widget(Line::from(checking).fg(colors.muted), list);
+        return;
+    }
+    let choice_width = (inner.width as usize).saturating_sub(3);
+    let items: Vec<ListItem> = menu
+        .choices
+        .iter()
+        .enumerate()
+        .map(|(i, &choice)| {
+            let bar = if i == menu.selected {
+                Span::from("▌").fg(colors.accent)
+            } else {
+                Span::from(" ")
+            };
+            ListItem::new(Line::from(vec![
+                bar,
+                Span::from(format!("{} ", i + 1)).fg(colors.muted),
+                Span::from(truncate(&menu.label(choice), choice_width)),
+            ]))
+        })
+        .collect();
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(Style::new().bg(colors.selection)),
+        list,
+        &mut ListState::default().with_selected(Some(menu.selected)),
+    );
+}
+
+/// The `:timer` popup: how long messages in a secret chat last once seen,
+/// the one it has marked.
+fn draw_timer(
+    frame: &mut Frame,
+    area: Rect,
+    menu: &TimerMenu,
+    with: &str,
+    current: i32,
+    colors: &Colors,
+) {
+    let about = lang::t(" New messages disappear this long after they're seen.");
+    let rows = (menu.choices.len() as u16).min(area.height.saturating_sub(4).max(1));
+    let width = (about.width() as u16 + 2).min(area.width);
+    let popup = center(area, width, rows + 4);
+    // Which chat it changes, as the popup can be over another. Room for
+    // the borders and the space after the name.
+    let what = lang::t(" Self-destruct timer · ");
+    let title = format!(
+        "{what}{} ",
+        truncate(with, usize::from(width).saturating_sub(what.width() + 3))
+    );
+    let keys = lang::t(" `Enter` set · `Esc` cancel ");
+    let block = popup_block(title, keys, colors);
+    let inner = block.inner(popup);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(block, popup);
+    let [about_row, _, list] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(inner);
+    frame.render_widget(Line::from(about).fg(colors.subtle), about_row);
+    let items: Vec<ListItem> = menu
+        .choices
+        .iter()
+        .enumerate()
+        .map(|(i, &seconds)| {
+            let bar = if i == menu.selected {
+                Span::from("▌").fg(colors.accent)
+            } else {
+                Span::from(" ")
+            };
+            // The dot marks the timer the chat has.
+            let mark = if seconds == current { "● " } else { "○ " };
+            ListItem::new(Line::from(vec![
+                bar,
+                Span::from(mark).fg(colors.accent),
+                Span::from(secret::timer_words(seconds)),
+            ]))
+        })
+        .collect();
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(Style::new().bg(colors.selection)),
+        list,
+        &mut ListState::default().with_selected(Some(menu.selected)),
+    );
+}
+
+/// The `:key` popup: the picture Telegram's apps draw from a secret chat's
+/// key, two columns a pixel so it's square, with the key in numbers beside
+/// it, and what to do with them.
+fn draw_key(frame: &mut Frame, area: Rect, key: &KeyView, colors: &Colors) {
+    let Some(picture) = secret::key_picture(&key.hash) else {
+        return;
+    };
+    let hex = secret::key_hex(&key.hash);
+    let picture_cols = secret::KEY_SIDE as u16 * 2;
+    let hex_cols = hex.iter().map(|l| l.width()).max().unwrap_or(0) as u16;
+    // The numbers beside the picture, or under it where that's too wide;
+    // with margins and borders.
+    let beside = 1 + picture_cols + 3 + hex_cols + 1 + 2;
+    let side = area.width >= beside;
+    let width = if side {
+        beside
+    } else {
+        1 + picture_cols.max(hex_cols) + 1 + 2
+    };
+    let text_width = usize::from(width.saturating_sub(4)).max(1);
+    let about = lang::f(
+        "If {name} sees the same picture in this chat on their device, nobody can read it \
+         but the two of you.",
+        &[("name", &key.with)],
+    );
+    let about = messages::wrap(&about, text_width);
+    let art_rows = secret::KEY_SIDE as u16 + if side { 0 } else { 1 + hex.len() as u16 };
+    let height = art_rows + about.len() as u16 + 3;
+    // Part of the key can't be compared, and would pass for all of it.
+    if width > area.width || height > area.height {
+        let text = lang::t(" Make the window bigger to compare the key.");
+        let popup = center(area, (text.width() as u16 + 3).min(area.width), 3);
+        let block = popup_block(
+            lang::t(" Encryption key "),
+            lang::t(" `Enter` close "),
+            colors,
+        );
+        frame.render_widget(Cover, popup);
+        frame.render_widget(Paragraph::new(text).block(block), popup);
+        return;
+    }
+    let popup = center(area, width, height);
+    let title = format!(
+        " {} · {} ",
+        lang::t("Encryption key"),
+        truncate(&key.with, text_width / 2)
+    );
+    let block = popup_block(title, lang::t(" `Enter` close "), colors);
+    let inner = block.inner(popup);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(block, popup);
+    let [art, _, words] = Layout::vertical([
+        Constraint::Length(art_rows),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(inner);
+    let mut lines: Vec<Line> = picture
+        .iter()
+        .enumerate()
+        .map(|(row, pixels)| {
+            let mut spans = vec![Span::from(" ")];
+            spans.extend(pixels.iter().map(|&pixel| {
+                let (r, g, b) = secret::KEY_COLORS[usize::from(pixel)];
+                Span::from("  ").bg(ratatui::style::Color::Rgb(r, g, b))
+            }));
+            if side && let Some(numbers) = hex.get(row) {
+                spans.push(Span::from(format!("   {numbers}")));
+            }
+            Line::from(spans)
+        })
+        .collect();
+    if !side {
+        lines.push(Line::default());
+        lines.extend(hex.iter().map(|numbers| Line::from(format!(" {numbers}"))));
+    }
+    frame.render_widget(Paragraph::new(lines), art);
+    let about: Vec<Line> = about
+        .into_iter()
+        .map(|(line, _)| Line::from(format!(" {line}")).fg(colors.subtle))
+        .collect();
+    frame.render_widget(Paragraph::new(about), words);
+}
+
+/// The `gp` popup: the chat's pinned messages, newest first, each with who
+/// sent it and when.
+fn draw_pinned(
+    frame: &mut Frame,
+    area: Rect,
+    menu: &PinnedMenu,
+    open: &OpenChat,
+    names: &messages::Names,
+    colors: &Colors,
+) {
+    let width = 64.min(area.width);
+    let rows = (open.pinned.len() as u16).min(area.height.saturating_sub(2));
+    let popup = center(area, width, rows + 2);
+    let title = format!(" {} ({}) ", lang::t("Pinned messages"), open.pinned.len());
+    let keys = lang::t(" `Enter` go to · `P` unpin · `Esc` close ");
+    let block = popup_block(title, keys, colors);
+    let inner = block.inner(popup);
+    let row = menu.row(&open.pinned);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(block, popup);
+
+    let items: Vec<ListItem> = open
+        .pinned
+        .iter()
+        .enumerate()
+        .map(|(i, pinned)| {
+            let bar = if Some(i) == row {
+                Span::from("▌").fg(colors.accent)
+            } else {
+                Span::from(" ")
+            };
+            let who = truncate(&names.author(pinned.sender, pinned.outgoing), 16);
+            let when = chrono::TimeZone::timestamp_opt(&chrono::Local, i64::from(pinned.date), 0)
+                .single()
+                .map_or(String::new(), |t| lang::day_month(&t));
+            let head = format!("{who} · {when}  ");
+            let room = (inner.width as usize).saturating_sub(1 + head.width());
+            ListItem::new(Line::from(vec![
+                bar,
+                Span::from(head).fg(colors.muted),
+                Span::from(truncate(&pinned.snippet, room)),
+            ]))
+        })
+        .collect();
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(Style::new().bg(colors.selection)),
+        inner,
+        &mut ListState::default().with_selected(row),
+    );
+}
+
+/// The media browser: every match of a `/` search with `has:`, in one
+/// list. New pages stream in while it's open.
+fn draw_media(frame: &mut Frame, area: Rect, app: &App, colors: &Colors) {
+    let Some(menu) = &app.media_menu else {
+        return;
+    };
+    let names = messages::Names {
+        users: &app.users,
+        chats: &app.chats,
+    };
+    let width = 64.min(area.width);
+    let rows = (menu.rows.len() as u16).clamp(1, area.height.saturating_sub(2));
+    let popup = center(area, width, rows + 2);
+    let count = if menu.total >= 0 {
+        menu.total.to_string()
+    } else if menu.done {
+        menu.rows.len().to_string()
+    } else {
+        format!("{}…", menu.rows.len())
+    };
+    let title = format!(" {} ({count}) ", menu.query);
+    let keys = lang::t(" `Enter` go to · `O` show file · `Esc` close ");
+    let block = popup_block(title, keys, colors);
+    let inner = block.inner(popup);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(block, popup);
+    if menu.rows.is_empty() {
+        let text = if let Some(why) = &menu.error {
+            format!(" {why} ")
+        } else if menu.loading {
+            lang::t(" Searching… ").into()
+        } else {
+            lang::t(" Nothing found ").into()
+        };
+        frame.render_widget(Paragraph::new(text).fg(colors.muted), inner);
+        return;
+    }
+    let items: Vec<ListItem> = menu
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let bar = if i == menu.selected {
+                Span::from("▌").fg(colors.accent)
+            } else {
+                Span::from(" ")
+            };
+            let who = truncate(&names.author(row.sender, row.outgoing), 16);
+            let when = chrono::TimeZone::timestamp_opt(&chrono::Local, i64::from(row.date), 0)
+                .single()
+                .map_or(String::new(), |t| lang::day_month(&t));
+            let head = format!("{who} · {when}  ");
+            let room = (inner.width as usize).saturating_sub(3 + head.width());
+            ListItem::new(Line::from(vec![
+                bar,
+                Span::from(head).fg(colors.muted),
+                Span::from(if row.downloaded { "✓ " } else { "  " }).fg(colors.accent),
+                Span::from(truncate(&row.label, room)),
+            ]))
+        })
+        .collect();
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(Style::new().bg(colors.selection)),
+        inner,
+        &mut ListState::default().with_selected(Some(menu.selected)),
+    );
+}
+
+/// A bot's alert, answering a button: its words, wrapped, until Enter.
+fn draw_notice(frame: &mut Frame, area: Rect, notice: &Notice, colors: &Colors) {
+    let width = 56.min(area.width);
+    let text_width = usize::from(width.saturating_sub(4)).max(1);
+    let lines: Vec<Line> = messages::wrap(&notice.text, text_width)
+        .into_iter()
+        .take(usize::from(area.height.saturating_sub(4)).max(1))
+        .map(|(line, _)| Line::from(format!(" {line}")))
+        .collect();
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let popup = center(area, width, height);
+    let title = format!(" {} ", truncate(&notice.title, text_width));
+    let block = popup_block(title, " `Enter` OK ", colors);
+    frame.render_widget(Cover, popup);
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
+/// A popup's frame: accent border and its own background, so it stands out
+/// from what's underneath. Callers draw `Cover` first.
+fn popup_block<'a>(title: impl Into<Line<'a>>, keys: &'a str, colors: &Colors) -> Block<'a> {
+    bordered(colors)
+        .title(title)
+        .title_bottom(
+            Line::from(hint_spans(keys, Style::new().fg(colors.muted), colors)).right_aligned(),
+        )
+        .border_style(Style::new().fg(colors.accent))
+        .style(popup_style(colors))
+}
+
+/// The "what to open" or "what to copy" popup, centered over the message pane.
+fn draw_menu(frame: &mut Frame, area: Rect, menu: &PickMenu, colors: &Colors) {
+    let longest = menu
+        .targets
+        .iter()
+        .map(|t| match t {
+            // The label, then how the message starts.
+            Target::Text(text) => t.label().width() + 2 + crate::messages::one_line(text).width(),
+            _ => t.label().width(),
+        })
+        .max()
+        .unwrap_or(0);
+    let (title, keys) = match menu.action {
+        MenuAction::Open => (
+            lang::t(" Open "),
+            lang::t(" `Enter` open · `1-9` pick · `Esc` close "),
+        ),
+        MenuAction::Copy => (
+            lang::t(" Copy "),
+            lang::t(" `Enter` copy · `1-9` pick · `Esc` close "),
+        ),
+    };
+    // Room for borders, the bar and the "1 " shortcut, within the pane, and
+    // for the keys.
+    let width = (longest as u16 + 6)
+        .max(hint_width(keys) as u16 + 2)
+        .min(area.width.saturating_sub(4))
+        .max(36.min(area.width));
+    let popup = center(area, width, menu.targets.len() as u16 + 2);
+    let block = popup_block(title, keys, colors);
+    let text_width = (block.inner(popup).width as usize).saturating_sub(3);
+
+    let items: Vec<ListItem> = menu
+        .targets
+        .iter()
+        .enumerate()
+        .map(|(i, target)| {
+            let bar = if i == menu.selected {
+                Span::from("▌").fg(colors.accent)
+            } else {
+                Span::from(" ")
+            };
+            let shortcut = if i < 9 {
+                format!("{} ", i + 1)
+            } else {
+                "  ".into()
+            };
+            let label = target.label();
+            let mut line = vec![
+                bar,
+                Span::from(shortcut).fg(colors.muted),
+                Span::from(truncate(label, text_width)),
+            ];
+            // The whole message is easier to recognize by how it starts.
+            if let Target::Text(text) = target {
+                let room = text_width.saturating_sub(label.width() + 2);
+                line.push(
+                    Span::from(format!(
+                        "  {}",
+                        truncate(&crate::messages::one_line(text), room)
+                    ))
+                    .fg(colors.subtle),
+                );
+            }
+            ListItem::new(Line::from(line))
+        })
+        .collect();
+    let list = List::new(items)
+        .block(block)
+        .highlight_style(Style::new().bg(colors.selection));
+    // Clear first: the popup must cover text and photos underneath.
+    frame.render_widget(Cover, popup);
+    frame.render_stateful_widget(
+        list,
+        popup,
+        &mut ListState::default().with_selected(Some(menu.selected)),
+    );
+}
+
+/// The box messages are written in. While replying, a bar at its top says
+/// which message the reply answers, and files to send are listed under it,
+/// after a picture of each photo. `covered`: a popup may be over it.
+#[allow(clippy::too_many_arguments)]
+fn draw_composer(
+    frame: &mut Frame,
+    composer: &mut TextArea<'static>,
+    secret: bool,
+    bar: Option<ComposerBar>,
+    attachments: &[Attachment],
+    as_files: bool,
+    names: &messages::Names,
+    area: Rect,
+    insert: bool,
+    images: &mut Images,
+    covered: bool,
+    colors: &Colors,
+) {
+    // Text starts a column in, in line with the message bubbles above.
+    let mut block = bordered(colors)
+        .border_style(border(insert, colors))
+        .padding(Padding::horizontal(1));
+    // Where it matters most what kind of chat it is: what you write goes
+    // only to the other person's device, or into Telegram's cloud.
+    if secret {
+        let mut title = vec![Span::from(" ")];
+        title.extend(lock_spans(colors));
+        title.push(Span::from(lang::t("secret chat ")).fg(colors.secret));
+        block = block.title(Line::from(title));
+    }
+    let mut text = block.inner(area);
+    frame.render_widget(block, area);
+    if let Some(bar) = &bar {
+        let [top, rest] =
+            Layout::vertical([Constraint::Length(BAR_ROWS), Constraint::Fill(1)]).areas(text);
+        draw_bar(frame, bar, names, top, colors);
+        text = rest;
+    }
+    if !attachments.is_empty() {
+        let [photos, files, rest] = Layout::vertical([
+            Constraint::Length(preview_rows(attachments, images)),
+            Constraint::Length(attachment_rows(attachments)),
+            Constraint::Fill(1),
+        ])
+        .areas(text);
+        draw_previews(frame, attachments, photos, images, covered, colors);
+        let lines = attachment_lines(attachments, as_files, files.width as usize, colors);
+        frame.render_widget(Paragraph::new(lines), files);
+        text = rest;
+    }
+    // The cursor only shows in Insert mode, so it's obvious where keys go.
+    composer.set_cursor_style(if insert {
+        Style::new().reversed()
+    } else {
+        Style::new()
+    });
+    frame.render_widget(&*composer, text);
+    if !composer.is_empty() {
+        return;
+    }
+    let caption = !attachments.is_empty();
+    let placeholder = match (insert, &bar) {
+        (true, Some(ComposerBar::Edit(_))) => lang::t("Write the new text…"),
+        (true, _) if caption => lang::t("Add a caption…"),
+        // Where it's seen, for those who don't read the status bar.
+        (true, Some(ComposerBar::Reply(_))) => lang::t("Write a reply… · `Tab` for stickers"),
+        (true, None) => lang::t("Write a message… · `Tab` for stickers"),
+        (false, Some(ComposerBar::Edit(_))) => lang::t("Press `i` to edit"),
+        (false, _) if caption => lang::t("Press `i` to add a caption"),
+        (false, Some(ComposerBar::Reply(_))) => lang::t("Press `i` to write your reply"),
+        (false, None) => lang::t("Press `i` to write a message"),
+    };
+    // Drawn over the empty text area rather than as its own placeholder,
+    // which can't make the keys stand out. The cursor's look stays.
+    let muted = Style::new().fg(colors.muted);
+    frame.render_widget(Line::from(hint_spans(placeholder, muted, colors)), text);
+}
+
+/// Rows a text area's text takes `width` columns wide: one a line, or as
+/// many as its lines wrap onto.
+fn text_rows(text: &TextArea, width: u16) -> usize {
+    if text.wrap_mode() == WrapMode::None || width == 0 {
+        return text.lines().len();
+    }
+    // The text area says which row its cursor is on, not how many rows it
+    // takes, so a copy of the text is laid out as wide with the cursor at
+    // its end: the same wrapping, so the box is never a row short.
+    let mut copy = TextArea::new(text.lines().to_vec());
+    copy.set_wrap_mode(text.wrap_mode());
+    copy.set_tab_length(text.tab_length());
+    let area = Rect::new(0, 0, width, 1);
+    (&copy).render(area, &mut Buffer::empty(area));
+    copy.move_cursor(CursorMove::Bottom);
+    copy.move_cursor(CursorMove::End);
+    copy.screen_cursor().row + 1
+}
+
+fn attachment_rows(attachments: &[Attachment]) -> u16 {
+    attachments.len().min(MAX_ATTACHMENT_ROWS) as u16
+}
+
+/// Rows for the pictures of the photos waiting to be sent: as many as the
+/// tallest takes, or none where the terminal only has half blocks, which
+/// are too coarse for a picture this small.
+fn preview_rows(attachments: &[Attachment], images: &Images) -> u16 {
+    if !images.draws_photos() {
+        return 0;
+    }
+    let font = images.font_size();
+    attachments
+        .iter()
+        .filter_map(Attachment::preview)
+        .map(|photo| messages::thumbnail_cells(&photo, font).1)
+        .max()
+        .unwrap_or(0)
+}
+
+/// The photos waiting to be sent, side by side, each as big as a link
+/// preview's picture, so a wrong one is seen before it goes. What doesn't
+/// fit is counted after the last one shown.
+fn draw_previews(
+    frame: &mut Frame,
+    attachments: &[Attachment],
+    area: Rect,
+    images: &mut Images,
+    covered: bool,
+    colors: &Colors,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let font = images.font_size();
+    let photos: Vec<&Attachment> = attachments.iter().filter(|a| a.kind.is_photo()).collect();
+    let mut slots = Vec::new();
+    let mut x = 0;
+    for photo in photos.iter().filter_map(|a| a.preview()) {
+        let (cols, rows) = messages::thumbnail_cells(&photo, font);
+        if x + cols > area.width {
+            break;
+        }
+        slots.push(messages::PhotoSlot {
+            line: 0,
+            x,
+            cols,
+            rows,
+            photo,
+            id: 0,
+        });
+        x += cols + 1;
+    }
+    // The count needs room too, which the last pictures give up.
+    let more = |shown: usize| format!("+{}", photos.len() - shown);
+    while slots.len() < photos.len()
+        && usize::from(area.width.saturating_sub(x)) < more(slots.len()).width()
+        && let Some(slot) = slots.pop()
+    {
+        x = slot.x;
+    }
+    for (slot, attachment) in slots.iter().zip(&photos) {
+        images.local_file(slot.photo.file_id, &attachment.path.to_string_lossy());
+    }
+    messages::draw_photos(frame, area, &slots, 0, images, &mut None, covered, colors);
+    if slots.len() < photos.len() {
+        let label = more(slots.len());
+        let row = Rect {
+            x: area.x + x,
+            y: area.y + area.height / 2,
+            width: label.width() as u16,
+            height: 1,
+        };
+        frame.render_widget(Span::from(label).fg(colors.subtle), row.intersection(area));
+    }
+}
+
+/// A row per file waiting to be sent: its name, how it goes, and its size.
+fn attachment_lines(
+    attachments: &[Attachment],
+    as_files: bool,
+    width: usize,
+    colors: &Colors,
+) -> Vec<Line<'static>> {
+    let shown = if attachments.len() > MAX_ATTACHMENT_ROWS {
+        MAX_ATTACHMENT_ROWS - 1
+    } else {
+        attachments.len()
+    };
+    let line = |name: &str, details: String| {
+        let clip = "📎 ";
+        let name = truncate(name, width.saturating_sub(clip.width() + details.width()));
+        Line::from(vec![
+            Span::from(clip).fg(colors.attach),
+            Span::from(name).fg(colors.attach).bold(),
+            Span::from(details).fg(colors.subtle),
+        ])
+    };
+    let mut lines: Vec<Line> = attachments[..shown]
+        .iter()
+        .map(|a| {
+            let kind = match a.sent_as(as_files) {
+                Kind::Photo { .. } => lang::t("Photo"),
+                Kind::File if a.kind.is_photo() => lang::t("File, uncompressed"),
+                Kind::File => lang::t("File"),
+            };
+            line(
+                &a.name,
+                format!(" · {kind} · {}", attach::size_label(a.size)),
+            )
+        })
+        .collect();
+    // The rest are named too, as far as the row goes: nothing should go out
+    // that the composer never showed.
+    let rest = &attachments[shown..];
+    if !rest.is_empty() {
+        let size = rest.iter().map(|a| a.size).sum();
+        let names: Vec<&str> = rest.iter().map(|a| a.name.as_str()).collect();
+        let more = lang::f(
+            "{n} more: {names}",
+            &[("n", &rest.len()), ("names", &names.join(", "))],
+        );
+        lines.push(line(&more, format!(" · {}", attach::size_label(size))));
+    }
+    lines
+}
+
+/// What sits over the composer's text, with a bar down the side like a
+/// quote: who is being answered, or that a message is being edited, over a
+/// line of that message.
+enum ComposerBar<'a> {
+    Reply(&'a Replied),
+    Edit(&'a Editing),
+}
+
+impl<'a> ComposerBar<'a> {
+    /// An edit hides the reply, which comes back when it's done.
+    fn of(open: &'a OpenChat) -> Option<Self> {
+        open.editing
+            .as_ref()
+            .map(Self::Edit)
+            .or(open.reply.as_ref().map(Self::Reply))
+    }
+}
+
+fn draw_bar(
+    frame: &mut Frame,
+    bar: &ComposerBar,
+    names: &messages::Names,
+    area: Rect,
+    colors: &Colors,
+) {
+    let width = (area.width as usize).saturating_sub(2);
+    let (color, title, snippet) = match bar {
+        ComposerBar::Reply(reply) => {
+            let label = lang::t("↩ Reply to ");
+            let name = names.author(reply.sender, reply.outgoing);
+            let name = truncate(&name, width.saturating_sub(label.width()));
+            let title = vec![Span::from(label), Span::from(name).bold()];
+            (colors.reply, title, &reply.snippet)
+        }
+        ComposerBar::Edit(editing) => (
+            colors.edit,
+            vec![Span::from(lang::t("✎ Edit message")).bold()],
+            &editing.snippet,
+        ),
+    };
+    let side = || Span::from("▎ ").fg(color);
+    let mut first = vec![side()];
+    first.extend(title.into_iter().map(|span| span.fg(color)));
+    let lines = vec![
+        Line::from(first),
+        Line::from(vec![
+            side(),
+            Span::from(truncate(snippet, width)).fg(colors.subtle),
+        ]),
+    ];
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// The `/` prompt, vim style: `/query` at the bottom of the screen.
+fn draw_prompt(frame: &mut Frame, app: &App, area: Rect, colors: &Colors) {
+    let Some(prompt) = &app.prompt else {
+        return;
+    };
+    let (label, color, prefix, hints) = match prompt.kind {
+        PromptKind::Chats => (
+            lang::t(" SEARCH "),
+            colors.search,
+            " /",
+            lang::t("  `Enter` done · `Esc` cancel "),
+        ),
+        PromptKind::Messages => (
+            lang::t(" SEARCH "),
+            colors.search,
+            " /",
+            lang::t("  `Tab` filters: from: has: before: after: · `Enter` search · `Esc` cancel "),
+        ),
+        PromptKind::Command => (
+            lang::t(" COMMAND "),
+            colors.command,
+            " :",
+            lang::t("  `Tab` complete · `Enter` run · `Esc` cancel "),
+        ),
+        PromptKind::Attach => (
+            lang::t(" ATTACH "),
+            colors.attach,
+            " ",
+            lang::t("  `Tab` complete · `Enter` attach · `Esc` cancel "),
+        ),
+        PromptKind::Proxy => (
+            lang::t(" PROXY "),
+            colors.command,
+            " ",
+            lang::t(
+                "  socks5://, http:// or t.me/proxy link · `Enter` use it, empty for none · `Esc` cancel ",
+            ),
+        ),
+    };
+    let hints = Line::from(hint_spans(hints, Style::new().fg(colors.muted), colors));
+    let [mode, slash, input, keys] = Layout::horizontal([
+        Constraint::Length(label.width() as u16),
+        Constraint::Length(2),
+        Constraint::Fill(1),
+        Constraint::Length(hints.width() as u16),
+    ])
+    .areas(area);
+    let label = Span::from(label).fg(colors.bg).bg(color).bold();
+    frame.render_widget(Line::from(pill(label, Style::new(), colors)), mode);
+    frame.render_widget(Span::from(prefix), slash);
+    frame.render_widget(&prompt.input, input);
+    frame.render_widget(hints.right_aligned(), keys);
+}
+
+/// Every `:` command, over the bottom left corner while typing one. Names
+/// starting with what's typed so far stand out.
+fn draw_commands(
+    frame: &mut Frame,
+    area: Rect,
+    query: &str,
+    tabbed: Option<&(String, usize)>,
+    colors: &Colors,
+) {
+    // While Tab goes through them, the ones that start with what was typed
+    // stay lit, and the one put in is marked.
+    let (typed, tabbed) = match tabbed {
+        Some((typed, _)) => (typed.trim(), Some(query.trim())),
+        None => (query.trim(), None),
+    };
+    let name_width = Command::ALL
+        .iter()
+        .map(|c| c.name().len())
+        .max()
+        .unwrap_or(0);
+    let lines: Vec<Line> = Command::ALL
+        .iter()
+        .map(|command| {
+            let name = command.name();
+            let padding = " ".repeat(name_width - name.len());
+            if !name.starts_with(typed) {
+                return Line::from(format!(" {name}{padding}  {}", command.about()))
+                    .fg(colors.muted);
+            }
+            let mut spans = vec![Span::from(" ")];
+            if !typed.is_empty() {
+                spans.push(Span::styled(typed.to_string(), match_style(colors)));
+            }
+            spans.push(Span::from(format!("{}{padding}", &name[typed.len()..])).fg(colors.primary));
+            spans.push(Span::from(format!("  {}", command.about())).fg(colors.subtle));
+            let line = Line::from(spans);
+            if tabbed == Some(name) {
+                line.bg(colors.selection)
+            } else {
+                line
+            }
+        })
+        .collect();
+    let title = lang::t(" Commands · Tab completes ");
+    let longest = lines
+        .iter()
+        .map(Line::width)
+        .max()
+        .unwrap_or(0)
+        .max(title.width());
+    let width = (longest as u16 + 3).min(area.width);
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let popup = Rect {
+        x: area.x,
+        y: area.bottom().saturating_sub(height),
+        width,
+        height,
+    };
+    let block = bordered(colors)
+        .title(title)
+        .border_style(Style::new().fg(colors.accent))
+        .style(popup_style(colors));
+    // Clear first: the popup must cover text and photos underneath.
+    frame.render_widget(Cover, popup);
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
+/// Names in the folder that the attach prompt's last Tab matched, over the
+/// bottom left corner like the command list.
+fn draw_completions(frame: &mut Frame, area: Rect, names: &[String], colors: &Colors) {
+    const MAX_SHOWN: usize = 12;
+    let max = (area.width as usize).saturating_sub(4);
+    let mut lines: Vec<Line> = names
+        .iter()
+        .take(MAX_SHOWN)
+        .map(|name| {
+            let style = if name.ends_with('/') {
+                Style::new().fg(colors.primary)
+            } else {
+                Style::new()
+            };
+            Line::from(format!(" {}", truncate(&text::clean(name), max))).style(style)
+        })
+        .collect();
+    if names.len() > MAX_SHOWN {
+        let more = names.len() - MAX_SHOWN;
+        let more = lang::f(" … {n} more", &[("n", &more)]);
+        lines.push(Line::from(more).fg(colors.muted));
+    }
+    let title = lang::t(" Matches · type more, then Tab ");
+    let longest = lines
+        .iter()
+        .map(Line::width)
+        .max()
+        .unwrap_or(0)
+        .max(title.width());
+    let width = (longest as u16 + 3).min(area.width);
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let popup = Rect {
+        x: area.x,
+        y: area.bottom().saturating_sub(height),
+        width,
+        height,
+    };
+    let block = bordered(colors)
+        .title(title)
+        .border_style(Style::new().fg(colors.accent))
+        .style(popup_style(colors));
+    // Clear first: the popup must cover text and photos underneath.
+    frame.render_widget(Cover, popup);
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
+/// Ctrl-t's hint while photos are attached: what it switches them to.
+fn as_files_hint(open: &OpenChat) -> Option<&'static str> {
+    let photos = open.attachments.iter().any(|a| a.kind.is_photo());
+    photos.then_some(match open.as_files {
+        true => lang::t("`Ctrl-t` send as photos"),
+        false => lang::t("`Ctrl-t` send as files"),
+    })
+}
+
+/// Hints for keys that depend on the cursor: Enter on hidden spoilers, `gd`
+/// on a reply, and Ctrl-o / Ctrl-i after leaving a chat or a reply.
+fn jump_hints(open: &OpenChat, jumps: &Jumps) -> Vec<&'static str> {
+    let mut hints = Vec::new();
+    let msg = open.cursor_id().and_then(|id| open.messages.get(&id));
+    if msg.and_then(|m| m.hidden.as_ref()).is_some_and(|h| !h.open) {
+        hints.push(lang::t("`Enter` view it"));
+    } else if open.cursor_id().is_some_and(|id| open.hides_spoilers(id)) {
+        hints.push(lang::t("`Enter` show spoiler"));
+    } else if open
+        .cursor_id()
+        .and_then(|id| open.messages.get(&id))
+        .is_some_and(|m| m.keyboard.is_some())
+    {
+        hints.push(lang::t("`Enter` buttons"));
+    }
+    let on_reply = open
+        .cursor_id()
+        .and_then(|id| open.messages.get(&id))
+        .is_some_and(|m| m.reply_to.is_some());
+    if on_reply {
+        hints.push(lang::t("`gd` go to replied"));
+    }
+    if jumps.can_go_back() {
+        hints.push(lang::t("`Ctrl-o` back"));
+    }
+    if jumps.can_go_forward() {
+        hints.push(lang::t("`Ctrl-i` forward"));
+    }
+    hints
+}
+
+fn draw_status(frame: &mut Frame, app: &App, area: Rect, colors: &Colors) {
+    if app.prompt.is_some() {
+        draw_prompt(frame, app, area, colors);
+        return;
+    }
+    let normal = Span::from(lang::t(" NORMAL "))
+        .fg(colors.bg)
+        .bg(colors.primary);
+    let searching = app.open.as_ref().is_some_and(|o| o.search.is_some());
+    let replying = app.open.as_ref().is_some_and(|o| o.reply.is_some());
+    let editing = app.open.as_ref().is_some_and(|o| o.editing.is_some());
+    let attaching = app.open.as_ref().is_some_and(|o| !o.attachments.is_empty());
+    let dropped = app.open.as_ref().is_some_and(|o| o.dropped.is_some());
+    // Viewing a public group or channel from outside: it can be joined.
+    let joinable = app
+        .open
+        .as_ref()
+        .is_some_and(|o| !app.chats.joined(o.chat_id));
+    let insert = Span::from(lang::t(" INSERT "))
+        .fg(colors.bg)
+        .bg(colors.insert);
+    let sticker = Span::from(lang::t(" STICKERS "))
+        .fg(colors.bg)
+        .bg(colors.insert);
+    let picking = app.focus == Focus::Input && app.stickers.is_some();
+    let (mode, hints) = match app.focus {
+        _ if app.resizing.is_some() => (
+            Span::from(lang::t(" RESIZE "))
+                .fg(colors.bg)
+                .bg(colors.accent),
+            match app.settings.chat_list_side {
+                Side::Left => lang::t(
+                    "  `h` narrower · `l` wider · `=` as at first · saved at once · `Esc` done",
+                ),
+                Side::Right => lang::t(
+                    "  `h` wider · `l` narrower · `=` as at first · saved at once · `Esc` done",
+                ),
+            },
+        ),
+        _ if app.confirm.is_some() => (
+            normal,
+            match app.confirm.as_ref().map(|c| &c.action) {
+                Some(Confirmed::Edit { .. }) => lang::t("  `y` edit · `n` or `Esc` cancel"),
+                Some(
+                    Confirmed::Join { channel: true, .. }
+                    | Confirmed::JoinLink { channel: true, .. },
+                ) => lang::tc("channel", "  `y` join · `n` or `Esc` cancel"),
+                Some(Confirmed::Join { .. } | Confirmed::JoinLink { .. }) => {
+                    lang::t("  `y` join · `n` or `Esc` cancel")
+                }
+                Some(Confirmed::Leave(_)) => lang::t("  `y` leave · `n` or `Esc` cancel"),
+                Some(Confirmed::Logout) => lang::t("  `y` log out · `n` or `Esc` cancel"),
+                Some(Confirmed::StartSecret { .. }) => {
+                    lang::t("  `y` start it · `n` or `Esc` cancel")
+                }
+                Some(Confirmed::EndSecret { .. }) => lang::t("  `y` end it · `n` or `Esc` cancel"),
+                Some(Confirmed::UseProxy(_)) => lang::t("  `y` use it · `n` or `Esc` cancel"),
+                _ => lang::t("  `y` open · `n` or `Esc` cancel"),
+            },
+        ),
+        _ if app.settings_menu.as_ref().map(|m| m.tab) == Some(HelpTab::Shortcuts) => (
+            normal,
+            lang::t("  `j/k` scroll · `Tab` settings · `Esc` close"),
+        ),
+        _ if app.settings_menu.is_some() => (
+            normal,
+            lang::t(
+                "  `j/k` move · `Enter` or `Space` change, saved at once · `Tab` shortcuts · `Esc` close",
+            ),
+        ),
+        _ if app.delete_menu.is_some() => (
+            normal,
+            lang::t("  `j/k` choose · `Enter` delete · `Esc` cancel"),
+        ),
+        _ if app.react_menu.as_ref().is_some_and(|m| m.query.is_some()) => (
+            normal,
+            lang::t(
+                "  type a name, like heart or +1 · `arrows` choose · `Enter` react · `Esc` back",
+            ),
+        ),
+        _ if app.react_menu.is_some() => (
+            normal,
+            lang::t(
+                "  `h/j/k/l` choose · `Enter` react, or take yours back · `X` take all yours back · `/` search · `Esc` close",
+            ),
+        ),
+        _ if app.vote_menu.as_ref().is_some_and(|m| m.several) => (
+            normal,
+            lang::t("  `j/k` choose · `Space` tick · `Enter` vote for the ticked · `Esc` close"),
+        ),
+        _ if app.vote_menu.is_some() => (
+            normal,
+            lang::t("  `j/k` choose · `Enter` vote · `Esc` close"),
+        ),
+        _ if app.notice.is_some() => (normal, lang::t("  `Enter` or `Esc` close")),
+        _ if app.pin_menu.is_some() => (
+            normal,
+            lang::t("  `j/k` choose · `Enter` pin · `Esc` cancel"),
+        ),
+        _ if app.timer_menu.is_some() => (
+            normal,
+            lang::t("  `j/k` choose · `Enter` set the timer · `Esc` cancel"),
+        ),
+        _ if app.key_view.is_some() => (normal, lang::t("  `Enter` or `Esc` close")),
+        _ if app
+            .chat_info
+            .as_ref()
+            .is_some_and(|i| !i.members.is_empty()) =>
+        {
+            (
+                normal,
+                lang::t("  `j/k` move · `Enter` write to them · `g/G` first/last · `Esc` close"),
+            )
+        }
+        _ if app.chat_info.is_some() => (normal, lang::t("  `Esc` close")),
+        _ if app.text_select.as_ref().is_some_and(TextSelect::selecting) => (
+            Span::from(lang::t(" VISUAL "))
+                .fg(colors.bg)
+                .bg(colors.accent),
+            lang::t(
+                "  `y` copy · `h/j/k/l` `w/b/e` `0/$` `g/G` move the end · `v` or `Esc` stop selecting",
+            ),
+        ),
+        _ if app.text_select.is_some() => (
+            normal,
+            lang::t(
+                "  `v` start selecting · `h/j/k/l` move · `w/b/e` by word · `0/$` line start/end · `g/G` start/end · `Ctrl-d/u` half page · `Esc` close",
+            ),
+        ),
+        _ if app.photo_view.is_some() => (
+            normal,
+            lang::t(
+                "  `h/l` older/newer photo · `j/k` zoom in/out · `o` open in its app · `y` copy · `Enter` or `Esc` close",
+            ),
+        ),
+        _ if app.video_view.is_some() => (
+            normal,
+            lang::t(
+                "  `Space` pause · `j/k` zoom in/out · `o` open in its app · `Enter` or `Esc` close",
+            ),
+        ),
+        _ if app.pinned_menu.is_some() => (
+            normal,
+            lang::t("  `j/k` choose · `Enter` go to it · `P` unpin it · `Esc` close"),
+        ),
+        _ if app.media_menu.is_some() => (
+            normal,
+            lang::t("  `j/k` choose · `Enter` go to it · `O` show the file · `Esc` close"),
+        ),
+        _ if app.button_menu.as_ref().is_some_and(|m| m.reply) => (
+            normal,
+            lang::t("  `h/j/k/l` choose · `Enter` send its words · `Esc` close"),
+        ),
+        _ if app.button_menu.is_some() => (
+            normal,
+            lang::t("  `h/j/k/l` choose · `Enter` press · `Esc` close"),
+        ),
+        _ if app.picker.as_ref().is_some_and(ChatPicker::forwarding) => (
+            normal,
+            lang::t("  type a chat's name · `arrows` choose · `Enter` forward · `Esc` cancel"),
+        ),
+        _ if app.picker.is_some() => (
+            normal,
+            lang::t(
+                "  type a name, @username or t.me link · `arrows` choose · `Enter` open · `Esc` cancel",
+            ),
+        ),
+        Focus::Chats if !app.chats.filter().is_empty() => (
+            normal,
+            lang::t(
+                "  `j/k` move · `Enter` open · `Esc` clear search · `/` search again · `i` write · `q` quit",
+            ),
+        ),
+        Focus::Chats if !app.chats.tabs().is_empty() => (
+            normal,
+            lang::t(
+                "  `j/k` move · `Enter` open · `i` write · `Tab/Shift-Tab` folders · `/` search · `s` find anyone · `p` pin · `m` mute · `a` archive · `I` info · `Ctrl-o/i` back/forward · `H` highlight · `gg/G` top/bottom · `Ctrl-d/u` half page · `Ctrl-r` resize · `:` commands · `?` help · `q` quit",
+            ),
+        ),
+        Focus::Chats => (
+            normal,
+            lang::t(
+                "  `j/k` move · `Enter` open · `i` write · `/` search · `s` find anyone · `p` pin · `m` mute · `a` archive · `I` info · `H` highlight · `gg/G` top/bottom · `Ctrl-d/u` half page · `Ctrl-r` resize · `:` commands · `?` help · `q` quit",
+            ),
+        ),
+        Focus::Topics => (
+            normal,
+            lang::t(
+                "  `j/k` move · `Enter` open · `i` write · `h` back · `s` find anyone · `I` info · `Ctrl-o/i` back/forward · `gg/G` top/bottom · `Ctrl-d/u` half page · `Ctrl-r` resize · `:` commands · `?` help · `q` quit",
+            ),
+        ),
+        Focus::Messages if searching => (
+            normal,
+            lang::t(
+                "  `n/N` older/newer match · `Esc` end search · `/` search again · `j/k` newer/older · `Enter` open/play media · `r` reply · `i` write · `h` back",
+            ),
+        ),
+        Focus::Messages if editing => (
+            normal,
+            lang::t(
+                "  `i` edit · `Esc` cancel edit · `e` edit selected instead · `j/k` newer/older · `h` back",
+            ),
+        ),
+        Focus::Messages if attaching => (
+            normal,
+            lang::t(
+                "  `i` add caption · `Esc` remove files · `a` attach more · `p` paste more · `r` reply · `j/k` newer/older · `h` back",
+            ),
+        ),
+        Focus::Messages if replying => (
+            normal,
+            lang::t(
+                "  `i` write reply · `Esc` cancel reply · `r` reply to selected instead · `j/k` newer/older · `Enter` open/play media · `h` back",
+            ),
+        ),
+        Focus::Messages if joinable => (
+            normal,
+            lang::t(
+                "  you're not in this chat · `J` join · `j/k` newer/older · `Enter` open/play media · `s` find anyone · `h` back",
+            ),
+        ),
+        Focus::Messages => (
+            normal,
+            lang::t(
+                "  `j/k` newer/older · `y` copy · `r` reply · `f` forward · `R` react · `X` unreact · `e` edit · `d` delete · `P` pin · `gp` pinned · `gu/gm/gM` unread/mention · `Enter` open/play media · `i` write · `a` attach · `p` paste · `/` search · `s` find anyone · `I` info · `gg/G` oldest/newest · `h` back · `Ctrl-r` resize · `:` commands · `?` help · `q` quit",
+            ),
+        ),
+        _ if picking && app.stickers.as_ref().is_some_and(|p| p.query.is_some()) => (
+            sticker,
+            lang::t(
+                "  type an emoji or a word, like cat · `arrows` choose · `Enter` send · `Esc` back",
+            ),
+        ),
+        _ if picking => (
+            sticker,
+            lang::t(
+                "  `h/j/k/l` choose · `H/L` previous/next tab · `Enter` send · `/` search · `Tab` or `Esc` back to writing",
+            ),
+        ),
+        Focus::Input if app.completion.as_ref().is_some_and(|c| !c.items.is_empty()) => (
+            insert,
+            lang::t(
+                "  `Tab` insert · `arrows` choose · keep typing to narrow it down · `Enter` send · `Esc` normal mode",
+            ),
+        ),
+        Focus::Input if editing => (
+            insert,
+            lang::t(
+                "  `Enter` save · `Alt-Enter` or `Ctrl-j` new line · `Esc` normal mode · `Esc Esc` cancel edit",
+            ),
+        ),
+        Focus::Input if dropped => (
+            insert,
+            lang::t(
+                "  `Enter` send · `Ctrl-z` paste as text instead · `Alt-Enter` or `Ctrl-j` new line · `Esc` normal mode · `Esc Esc` remove files",
+            ),
+        ),
+        Focus::Input if attaching => (
+            insert,
+            lang::t(
+                "  `Enter` send · `Ctrl-v` paste more · `Alt-Enter` or `Ctrl-j` new line · `Esc` normal mode · `Esc Esc` remove files",
+            ),
+        ),
+        Focus::Input if replying => (
+            insert,
+            lang::t(
+                "  `Enter` send reply · `Alt-Enter` or `Ctrl-j` new line · `Tab` stickers · `Esc` normal mode · `Esc Esc` cancel reply",
+            ),
+        ),
+        Focus::Input => (
+            insert,
+            lang::t(
+                "  `Enter` send · `Alt-Enter` or `Ctrl-j` new line · `Tab` stickers · `Ctrl-v` paste photo or file · `Esc` normal mode",
+            ),
+        ),
+    };
+    // `l` goes back to a chat list on the right.
+    let hints = match app.settings.chat_list_side {
+        Side::Left => hints.to_string(),
+        // Hints say "back" in the same words as the `R` popup.
+        Side::Right => {
+            let back = lang::t("back");
+            hints.replace(&format!("`h` {back}"), &format!("`l` {back}"))
+        }
+    };
+    let popup = app.popup_open() || app.resizing.is_some();
+    let mut context = match &app.open {
+        Some(open) if app.focus == Focus::Messages && !popup => jump_hints(open, &app.jumps),
+        _ => Vec::new(),
+    };
+    if app.focus == Focus::Messages && !popup && app.unread_mentions() > 0 {
+        context.insert(0, lang::t("`gm` mention"));
+    }
+    let retry = app.open.as_ref().is_some_and(|o| {
+        o.cursor_id()
+            .and_then(|id| o.messages.get(&id))
+            .is_some_and(|m| m.state == SendState::Failed { can_retry: true })
+    });
+    if app.focus == Focus::Messages && !popup && retry {
+        context.insert(0, lang::t("`Enter` send again"));
+    }
+    if let Some(open) = &app.open
+        && matches!(app.focus, Focus::Messages | Focus::Input)
+        && !popup
+        && let Some(hint) = as_files_hint(open)
+    {
+        context.insert(0, hint);
+    }
+    let mut spans = pill(mode.bold(), Style::new(), colors);
+    // First, where it can't be cut off: nothing goes out or comes in
+    // meanwhile.
+    if let Some(connection) = app.connection {
+        spans.push(Span::from(format!("  {}", lang::t(connection))).fg(colors.warning));
+    }
+    let muted = Style::new().fg(colors.muted);
+    if context.is_empty() {
+        spans.extend(hint_spans(&hints, muted, colors));
+    } else {
+        // Keys that only work right here go first, a bit brighter.
+        let here = format!("  {} · ", context.join(" · "));
+        spans.extend(hint_spans(&here, Style::new().fg(colors.fg), colors));
+        spans.extend(hint_spans(hints.trim_start(), muted, colors));
+    }
+    match app.resizing {
+        Some(Resizing::List) => {
+            let width = format!("  {} {}%", lang::t("chat list"), app.settings.list_width());
+            spans.push(Span::from(width).fg(colors.fg));
+        }
+        Some(Resizing::Topics) => {
+            let n = app.settings.topics_pane_width();
+            let width = lang::n(n.into(), "  topics {n} column", "  topics {n} columns", &[]);
+            spans.push(Span::from(width).fg(colors.fg));
+        }
+        None => {}
+    }
+    if app.quit_deadline.is_some() {
+        spans.push(Span::from(lang::t("  Closing… (q again to force)")).fg(colors.warning));
+    } else if !app.opening.is_empty() {
+        spans.push(Span::from(lang::t("  Downloading… opens when done")).fg(colors.warning));
+    } else if !app.copying.is_empty() {
+        spans.push(Span::from(lang::t("  Downloading… copies when done")).fg(colors.warning));
+    } else if app.pasting {
+        spans.push(Span::from(lang::t("  Reading the clipboard…")).fg(colors.warning));
+    } else if let Some(finding) = &app.finding {
+        let what = truncate(&finding.request, 60);
+        let looking = format!(
+            "  {} {what}…{}",
+            lang::t("Looking for"),
+            lang::t(" (Esc stops)")
+        );
+        spans.push(Span::from(looking).fg(colors.warning));
+    } else if let Some(message) = &app.status {
+        spans.push(Span::from(format!("  {message}")).fg(colors.error));
+    }
+    frame.render_widget(Line::from(spans), area);
+}
+
+fn center(area: Rect, width: u16, height: u16) -> Rect {
+    let [area] = Layout::horizontal([Constraint::Length(width)])
+        .flex(Flex::Center)
+        .areas(area);
+    let [area] = Layout::vertical([Constraint::Length(height)])
+        .flex(Flex::Center)
+        .areas(area);
+    area
+}
+
+/// Telegram's mark after a name: SCAM and FAKE as warnings, ✓ for verified
+/// and official accounts.
+pub(crate) fn badge_span(badge: Badge, colors: &Colors) -> Span<'static> {
+    match badge {
+        Badge::Scam | Badge::Fake => Span::from(badge.mark()).fg(colors.error).bold(),
+        Badge::Official => Span::from(badge.mark()).fg(colors.accent),
+    }
+}
+
+/// Like [`truncate`], but keeps the end and cuts the start.
+fn truncate_start(text: &str, max: usize) -> String {
+    if text.width() <= max {
+        return text.to_string();
+    }
+    let mut kept: Vec<char> = Vec::new();
+    let mut used = 0;
+    for c in text.chars().rev() {
+        let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if used + w + 1 > max {
+            break;
+        }
+        kept.push(c);
+        used += w;
+    }
+    let mut out = String::from("…");
+    out.extend(kept.into_iter().rev());
+    while out.width() > max && out.len() > '…'.len_utf8() {
+        out.remove('…'.len_utf8());
+    }
+    out
+}
+
+/// Cuts `text` to at most `max` terminal columns, ending with `…` if cut.
+pub(crate) fn truncate(text: &str, max: usize) -> String {
+    if text.width() <= max {
+        return text.to_string();
+    }
+    // Not even the "…" fits.
+    if max == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    // Zero-width characters don't add to `used`, so a run of them would all
+    // be kept, and the check below measures the whole string once per one it
+    // takes off. A few per column is more than any real text needs.
+    for c in text.chars().take(max * 8 + 16) {
+        let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if used + w + 1 > max {
+            break;
+        }
+        out.push(c);
+        used += w;
+    }
+    // Some sequences are wider than their characters add up to ("❤️" is a
+    // 1-wide heart and a 0-wide selector, shown 2 wide), so check the result.
+    while out.width() + 1 > max && out.pop().is_some() {}
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+    use crate::messages::{Editable, MediaFile};
+
+    /// Every row of the buffer as a string.
+    /// Half blocks: no pictures of photos to send, just their names.
+    fn no_images() -> Images {
+        Images::new(
+            ratatui_image::picker::Picker::halfblocks(),
+            tokio::sync::mpsc::unbounded_channel().0,
+        )
+    }
+
+    fn buffer_rows(buf: &ratatui::buffer::Buffer) -> Vec<String> {
+        (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn pills_get_round_ends_only_with_a_nerd_font_and_keep_their_width() {
+        let off = Colors::default();
+        let on = Colors { pills: true, ..off };
+        let count = || Span::from(" 12 ").fg(off.bg).bg(off.primary);
+        assert_eq!(pill(count(), Style::new(), &off), vec![count()]);
+
+        let around = Style::new().bg(off.other_bubble);
+        let ends = pill(count(), around, &on);
+        let text: String = ends.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, "\u{e0b6}12\u{e0b4}");
+        assert_eq!(text.width(), " 12 ".width(), "the same columns");
+        assert_eq!(ends[1].style, count().style);
+        for end in [&ends[0], &ends[2]] {
+            assert_eq!(end.style.fg, Some(off.primary));
+            assert_eq!(end.style.bg, Some(off.other_bubble), "on what's around");
+        }
+
+        // Only a padded label on a background of its own.
+        let plain = Span::from(" 12 ").fg(off.fg);
+        assert_eq!(pill(plain.clone(), Style::new(), &on), vec![plain]);
+        let tight = Span::from("12").bg(off.primary);
+        assert_eq!(pill(tight.clone(), Style::new(), &on), vec![tight]);
+    }
+
+    #[test]
+    fn truncating_to_nothing_leaves_nothing_not_even_the_ellipsis() {
+        assert_eq!(truncate("Announcements", 0), "");
+        assert_eq!(truncate("Announcements", 1), "…");
+        assert_eq!(truncate("Announcements", 4), "Ann…");
+    }
+
+    #[test]
+    fn in_a_forum_topic_only_who_is_typing_in_it_shows() {
+        use tdlib_rs::enums::{ChatAction, MessageSender};
+        use tdlib_rs::types::MessageSenderUser;
+
+        let mut chats = crate::chats::Chats::default();
+        chats.add_local(-100, "Rustaceans", None);
+        let user = |user_id| MessageSender::User(MessageSenderUser { user_id });
+        chats.set_action(-100, Some(2), &user(7), &ChatAction::Typing);
+        chats.set_action(-100, None, &user(8), &ChatAction::Typing);
+        let users =
+            std::collections::HashMap::from([(7, "Leo".to_string()), (8, "Maya".to_string())]);
+        let names = messages::Names {
+            users: &users,
+            chats: &chats,
+        };
+        let chat = chats.get(-100).unwrap();
+        let general = Topic::local(crate::topics::GENERAL, "General", 0, 0, "");
+        let help = Topic::local(2, "Help", 0, 0, "");
+        let other = Topic::local(3, "Jobs", 0, 0, "");
+        let doing = |topic| activity(chat, &names, topic);
+        assert_eq!(doing(None).as_deref(), Some("Leo and Maya are typing…"));
+        assert_eq!(doing(Some(&help)).as_deref(), Some("Leo is typing…"));
+        assert_eq!(doing(Some(&general)).as_deref(), Some("Maya is typing…"));
+        assert_eq!(doing(Some(&other)), None);
+    }
+
+    #[test]
+    fn a_popup_cutting_an_emoji_in_half_still_draws_its_edge() {
+        let area = Rect::new(0, 0, 12, 3);
+        let mut buf = Buffer::empty(area);
+        buf.set_string(2, 1, "🔒 Alice", Style::new());
+        // The popup's left border falls on the lock's second column.
+        let popup = Rect::new(3, 0, 8, 3);
+        Cover.render(popup, &mut buf);
+        Block::bordered().render(popup, &mut buf);
+        assert_eq!(buf[(2, 1)].symbol(), " ", "the cut lock is blanked");
+        let sent = Buffer::empty(area).diff(&buf);
+        assert!(
+            sent.iter()
+                .any(|&(x, y, cell)| (x, y) == (3, 1) && cell.symbol() == "│"),
+            "the border is drawn there"
+        );
+    }
+
+    #[test]
+    fn help_opens_on_the_shortcuts_and_scrolls_to_the_end() {
+        let colors = Colors::default();
+        let mut menu = SettingsMenu {
+            selected: 3,
+            ..SettingsMenu::new(HelpTab::Shortcuts, &Settings::default())
+        };
+        // Too short for the whole list, and wide enough that none wraps.
+        let mut terminal = Terminal::new(TestBackend::new(300, 20)).unwrap();
+        let mut draw = |menu: &mut SettingsMenu| {
+            terminal
+                .draw(|f| {
+                    draw_settings(
+                        f,
+                        menu,
+                        &Settings::default(),
+                        &Themes::built_in(),
+                        &Sounds::built_in(),
+                        false,
+                        &colors,
+                    )
+                })
+                .unwrap();
+            buffer_rows(terminal.backend().buffer())
+        };
+        let has = |rows: &[String], needle: &str| rows.iter().any(|r| r.contains(needle));
+
+        let rows = draw(&mut menu);
+        assert!(
+            has(&rows, "Shortcuts") && has(&rows, "Settings"),
+            "both tabs"
+        );
+        assert!(has(&rows, "Everywhere"));
+        assert!(!has(&rows, "Menus and popups"), "further down");
+
+        // G scrolls past the end; drawing stops it at the last row.
+        menu.scroll = usize::MAX;
+        let rows = draw(&mut menu);
+        assert!(has(&rows, "Switch tabs in this popup"), "the last shortcut");
+        assert_eq!(
+            menu.scroll,
+            help::height() - 16,
+            "the popup is 2 rows shorter than the screen, then borders"
+        );
+
+        menu.tab = HelpTab::Settings;
+        let rows = draw(&mut menu);
+        assert!(has(&rows, "New messages") && !has(&rows, "Everywhere"));
+    }
+
+    #[test]
+    fn a_toast_says_what_was_copied_in_the_corner() {
+        let colors = Colors::default();
+        let now = tokio::time::Instant::now();
+        let toast = Toast {
+            title: "Copied".into(),
+            detail: "https://example.com/a".into(),
+            shown: now,
+            until: now,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|f| draw_toast(f, &toast, 0.0, &colors))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let rows = buffer_rows(buf);
+
+        // Bottom right, with the status bar row (19) left free.
+        assert!(rows[16].contains("✓ Copied"), "{}", rows[16]);
+        assert!(rows[17].contains("https://example.com/a"));
+        assert!(rows[18].trim_end().ends_with('╯'), "rounded corner");
+        assert!(rows[19].trim().is_empty());
+        assert_eq!(buf[(78, 18)].fg, colors.success);
+        let left = rows[15].find('╭').unwrap();
+
+        // Sliding in, it's cut at the window's edge, not squeezed.
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|f| draw_toast(f, &toast, 0.5, &colors))
+            .unwrap();
+        let rows = buffer_rows(terminal.backend().buffer());
+        let slid = rows[15].find('╭').unwrap();
+        assert!(slid > left, "moved right");
+        assert!(!rows[18].contains('╯'), "its right end out of sight");
+        assert!(rows[16].contains('✓'), "{}", rows[16]);
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|f| draw_toast(f, &toast, 1.0, &colors))
+            .unwrap();
+        let rows = buffer_rows(terminal.backend().buffer());
+        assert!(rows.iter().all(|r| r.trim().is_empty()), "all the way out");
+    }
+
+    #[test]
+    fn the_copy_menu_offers_the_text_then_links_then_media() {
+        let menu = PickMenu {
+            action: MenuAction::Copy,
+            targets: vec![
+                Target::Text("look at\nthis https://x.dev".into()),
+                Target::Link("https://x.dev".into()),
+                Target::File(MediaFile {
+                    id: 1,
+                    label: "Photo".into(),
+                    photo: true,
+                    downloaded: false,
+                }),
+            ],
+            selected: 0,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(70, 12)).unwrap();
+        terminal
+            .draw(|f| draw_menu(f, f.area(), &menu, &Colors::default()))
+            .unwrap();
+        let rows = buffer_rows(terminal.backend().buffer());
+        let has = |needle: &str| rows.iter().any(|r| r.contains(needle));
+
+        assert!(has("Copy") && has("Enter copy"));
+        assert!(
+            has("1 Whole message  look at this https://x.dev"),
+            "on one line"
+        );
+        assert!(has("2 https://x.dev"));
+        assert!(has("3 Photo"));
+    }
+
+    #[test]
+    fn open_menu_lists_targets_with_shortcuts() {
+        let menu = PickMenu {
+            action: MenuAction::Open,
+            targets: vec![
+                Target::File(MediaFile {
+                    id: 1,
+                    label: "Photo".into(),
+                    photo: true,
+                    downloaded: false,
+                }),
+                Target::Link("https://example.com/a".into()),
+                Target::Link("https://docs.rs".into()),
+            ],
+            selected: 1,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(70, 12)).unwrap();
+        terminal
+            .draw(|f| draw_menu(f, f.area(), &menu, &Colors::default()))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let rows: Vec<String> = (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+
+        assert!(rows.iter().any(|r| r.contains("Open")));
+        assert!(rows.iter().any(|r| r.contains("1 Photo")));
+        let selected = rows
+            .iter()
+            .find(|r| r.contains("2 https://example.com/a"))
+            .unwrap();
+        assert!(selected.contains("▌"), "cursor on the selected item");
+        assert!(rows.iter().any(|r| r.contains("3 https://docs.rs")));
+    }
+
+    #[test]
+    fn the_composer_says_a_message_is_being_edited() {
+        let colors = Colors::default();
+        let users = std::collections::HashMap::new();
+        let chats = crate::chats::Chats::default();
+        let names = messages::Names {
+            users: &users,
+            chats: &chats,
+        };
+        let editing = Editing {
+            id: 7,
+            snippet: "see you at 7".into(),
+            original: "see you at 7".into(),
+            editable: Editable::Text,
+            draft: String::new(),
+            reply: None,
+            attachments: Vec::new(),
+        };
+        let mut composer = TextArea::default();
+        let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                let bar = Some(ComposerBar::Edit(&editing));
+                draw_composer(
+                    f,
+                    &mut composer,
+                    false,
+                    bar,
+                    &[],
+                    false,
+                    &names,
+                    area,
+                    true,
+                    &mut no_images(),
+                    false,
+                    &colors,
+                );
+            })
+            .unwrap();
+        let rows = buffer_rows(terminal.backend().buffer());
+
+        assert!(rows[1].contains("▎ ✎ Edit message"), "{}", rows[1]);
+        assert!(rows[2].contains("▎ see you at 7"), "{}", rows[2]);
+        assert!(rows[3].contains("Write the new text…"));
+        let buf = terminal.backend().buffer();
+        let bar = (0..buf.area.width)
+            .find(|&x| buf[(x, 1)].symbol() == "▎")
+            .unwrap();
+        assert_eq!(buf[(bar, 1)].fg, colors.edit);
+    }
+
+    #[test]
+    fn the_composer_says_which_message_a_reply_answers() {
+        let colors = Colors::default();
+        let users = std::collections::HashMap::from([(2, "Chardy".to_string())]);
+        let chats = crate::chats::Chats::default();
+        let names = messages::Names {
+            users: &users,
+            chats: &chats,
+        };
+        let reply = Replied {
+            id: 7,
+            sender: crate::messages::Sender::User(2),
+            outgoing: false,
+            snippet: "are we still on for a very long dinner tonight at the usual place".into(),
+        };
+        let mut composer = TextArea::default();
+        let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                draw_composer(
+                    f,
+                    &mut composer,
+                    false,
+                    Some(ComposerBar::Reply(&reply)),
+                    &[],
+                    false,
+                    &names,
+                    area,
+                    true,
+                    &mut no_images(),
+                    false,
+                    &colors,
+                );
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let rows: Vec<String> = (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+
+        assert!(rows[1].contains("▎ ↩ Reply to Chardy"), "{}", rows[1]);
+        assert!(rows[2].contains("▎ are we still on"), "{}", rows[2]);
+        assert!(rows[2].contains('…'), "a long message is cut to fit");
+        assert!(
+            rows[3].contains("Write a reply… · Tab for stickers"),
+            "typing goes below it: {}",
+            rows[3]
+        );
+        let tab = (0..buf.area.width)
+            .find(|&x| buf[(x, 3)].symbol() == "T")
+            .unwrap();
+        assert_eq!(buf[(tab, 3)].fg, colors.accent, "the key stands out");
+        assert_eq!(buf[(tab + 4, 3)].fg, colors.muted, "what it does doesn't");
+        let bar = (0..buf.area.width)
+            .find(|&x| buf[(x, 1)].symbol() == "▎")
+            .unwrap();
+        assert_eq!(buf[(bar, 1)].fg, colors.reply);
+    }
+
+    #[test]
+    fn files_to_send_are_listed_under_the_reply_and_the_text_is_their_caption() {
+        let colors = Colors::default();
+        let users = std::collections::HashMap::new();
+        let chats = crate::chats::Chats::default();
+        let names = messages::Names {
+            users: &users,
+            chats: &chats,
+        };
+        let reply = Replied {
+            id: 7,
+            sender: crate::messages::Sender::User(2),
+            outgoing: true,
+            snippet: "the trail map".into(),
+        };
+        let file = |name: &str, size, kind| Attachment {
+            path: std::path::PathBuf::new(),
+            name: name.into(),
+            size,
+            kind,
+            identity: Default::default(),
+            image_id: 0,
+        };
+        let photo = Kind::Photo {
+            width: 4,
+            height: 3,
+        };
+        let mut attachments = vec![
+            file("sunrise.jpg", 2_200_000, photo),
+            file("route.gpx", 340 * 1024, Kind::File),
+        ];
+        let mut images = no_images();
+        let mut draw = |attachments: &[Attachment], as_files| {
+            let mut composer = TextArea::default();
+            let rows = 2 + BAR_ROWS + attachment_rows(attachments) + 1;
+            let mut terminal = Terminal::new(TestBackend::new(48, rows)).unwrap();
+            terminal
+                .draw(|f| {
+                    let bar = Some(ComposerBar::Reply(&reply));
+                    let area = f.area();
+                    draw_composer(
+                        f,
+                        &mut composer,
+                        false,
+                        bar,
+                        attachments,
+                        as_files,
+                        &names,
+                        area,
+                        true,
+                        &mut images,
+                        false,
+                        &colors,
+                    );
+                })
+                .unwrap();
+            let buf = terminal.backend().buffer().clone();
+            (buffer_rows(&buf), buf)
+        };
+
+        let (rows, buf) = draw(&attachments, false);
+        assert!(rows[1].contains("↩ Reply to"), "{}", rows[1]);
+        // The clip is two columns wide, so its second cell reads as a space.
+        assert!(
+            rows[3].contains("📎  sunrise.jpg · Photo · 2.1 MB"),
+            "{}",
+            rows[3]
+        );
+        assert!(
+            rows[4].contains("📎  route.gpx · File · 340 KB"),
+            "{}",
+            rows[4]
+        );
+        assert!(rows[5].contains("Add a caption…"), "{}", rows[5]);
+        let clip = column(&rows[3], "📎");
+        assert_eq!(buf[(clip, 3)].fg, colors.attach);
+
+        // Ctrl-t: photos go as files.
+        let (rows, _) = draw(&attachments, true);
+        assert!(
+            rows[3].contains("sunrise.jpg · File, uncompressed"),
+            "{}",
+            rows[3]
+        );
+        assert!(rows[4].contains("route.gpx · File · 340 KB"), "{}", rows[4]);
+
+        attachments.extend((0..3).map(|i| file(&format!("{i}.png"), 1024, photo)));
+        let (rows, _) = draw(&attachments, false);
+        assert!(rows[4].contains("route.gpx"), "{}", rows[4]);
+        assert!(
+            rows[5].contains("📎  3 more: 0.png, 1.png, 2.png · 3.0 KB"),
+            "the rest by name: {}",
+            rows[5]
+        );
+    }
+
+    #[test]
+    fn photos_to_send_show_their_picture_over_their_names() {
+        use crate::images::Key;
+        use ratatui_image::picker::{Picker, ProtocolType};
+        /// What the kitty protocol puts in every cell of an image.
+        const KITTY_CELL: char = '\u{10EEEE}';
+
+        let colors = Colors::default();
+        let users = std::collections::HashMap::new();
+        let chats = crate::chats::Chats::default();
+        let names = messages::Names {
+            users: &users,
+            chats: &chats,
+        };
+        let photo = |name: &str, width, height, image_id| Attachment {
+            path: format!("/photos/{name}").into(),
+            name: name.into(),
+            size: 1024,
+            kind: Kind::Photo { width, height },
+            identity: Default::default(),
+            image_id,
+        };
+        let notes = Attachment {
+            kind: Kind::File,
+            image_id: -3,
+            ..photo("notes.txt", 1, 1, -3)
+        };
+        let attachments = [
+            photo("wide.jpg", 800, 600, -1),
+            notes,
+            photo("tall.jpg", 600, 800, -2),
+        ];
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Kitty);
+        let mut images = Images::new(picker, tokio::sync::mpsc::unbounded_channel().0);
+        // At 10x20 px cells, four rows tall: 11 columns and 6.
+        for (file_id, cols) in [(-1, 11), (-2, 6)] {
+            let key = Key {
+                file_id,
+                cols,
+                rows: 4,
+                thumbnail: false,
+                avatar: false,
+                round: false,
+            };
+            let red = image::RgbImage::from_pixel(cols.into(), 8, image::Rgb([255, 0, 0]));
+            images.insert_ready(key, red.into());
+        }
+        assert_eq!(preview_rows(&attachments, &images), 4);
+        let mut draw = |width| {
+            let mut composer = TextArea::default();
+            let rows = 2 + 4 + attachment_rows(&attachments) + 1;
+            let mut terminal = Terminal::new(TestBackend::new(width, rows)).unwrap();
+            terminal
+                .draw(|f| {
+                    let area = f.area();
+                    draw_composer(
+                        f,
+                        &mut composer,
+                        false,
+                        None,
+                        &attachments,
+                        false,
+                        &names,
+                        area,
+                        true,
+                        &mut images,
+                        false,
+                        &colors,
+                    );
+                })
+                .unwrap();
+            terminal.backend().buffer().clone()
+        };
+        let picture = |buf: &ratatui::buffer::Buffer, y| -> Vec<u16> {
+            (0..buf.area.width)
+                .filter(|&x| buf[(x, y)].symbol().contains(KITTY_CELL))
+                .collect()
+        };
+        // By cell: a picture's cells hold more than one character each.
+        let plus = |buf: &ratatui::buffer::Buffer, y| {
+            (0..buf.area.width).find(|&x| buf[(x, y)].symbol() == "+")
+        };
+
+        // Inside the border and padding, side by side, a column apart. The
+        // file has none.
+        let buf = draw(48);
+        let rows = buffer_rows(&buf);
+        let wide: Vec<u16> = (2..13).collect();
+        let tall: Vec<u16> = (14..20).collect();
+        for y in 1..5 {
+            assert_eq!(picture(&buf, y), [wide.clone(), tall.clone()].concat());
+        }
+        assert!(rows[5].contains("wide.jpg · Photo"), "{}", rows[5]);
+        assert!(rows[6].contains("notes.txt · File"), "{}", rows[6]);
+        assert!(rows[8].contains("Add a caption…"), "{}", rows[8]);
+
+        // Too narrow for both: the one that doesn't fit is counted.
+        let buf = draw(4 + 15);
+        let rows = buffer_rows(&buf);
+        assert_eq!(picture(&buf, 1), wide);
+        assert!(rows[3].contains("+1"), "{}", rows[3]);
+        assert_eq!(plus(&buf, 3), Some(14));
+
+        // Too narrow for the count beside the first: it gives way.
+        let buf = draw(4 + 12);
+        let rows = buffer_rows(&buf);
+        assert!(picture(&buf, 1).is_empty());
+        assert!(rows[3].contains("+2"), "{}", rows[3]);
+        assert_eq!(plus(&buf, 3), Some(2));
+    }
+
+    #[test]
+    fn tab_in_the_attach_prompt_lists_what_matched() {
+        let colors = Colors::default();
+        let names: Vec<String> = (0..14).map(|i| format!("photo-{i:02}.jpg")).collect();
+        let mut names = names;
+        names.insert(0, "photos/".into());
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        terminal
+            .draw(|f| draw_completions(f, f.area(), &names, &colors))
+            .unwrap();
+        let rows = buffer_rows(terminal.backend().buffer());
+        // Twelve names and a count of the rest, at the bottom.
+        assert!(rows[5].contains("Matches"), "{}", rows[5]);
+        assert!(rows[6].contains("photos/"), "{}", rows[6]);
+        assert!(rows[17].contains("photo-10.jpg"), "{}", rows[17]);
+        assert!(rows[18].contains("… 3 more"), "{}", rows[18]);
+        let buf = terminal.backend().buffer();
+        assert_eq!(
+            buf[(column(&rows[6], "photos/"), 6)].fg,
+            colors.primary,
+            "folders stand out"
+        );
+    }
+
+    #[test]
+    fn deleting_shows_the_message_and_only_the_choices_telegram_allows() {
+        use crate::tg::Deletable;
+        let colors = Colors::default();
+        let mut menu = DeleteMenu {
+            message_id: 5,
+            snippet: "see you at 7".into(),
+            choices: Vec::new(),
+            selected: 0,
+        };
+        let render = |menu: &DeleteMenu| -> Vec<String> {
+            let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+            terminal
+                .draw(|f| draw_delete(f, f.area(), menu, &colors))
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..buf.area.height)
+                .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect())
+                .collect()
+        };
+        let has = |rows: &[String], needle: &str| rows.iter().any(|r| r.contains(needle));
+
+        let rows = render(&menu);
+        assert!(has(&rows, "Delete message"));
+        assert!(has(&rows, "▎ see you at 7"), "says which message");
+        assert!(has(&rows, "Checking…"), "until TDLib answers");
+
+        menu.set_allowed(Deletable {
+            for_everyone: true,
+            for_me: true,
+        });
+        let rows = render(&menu);
+        assert!(has(&rows, " 1 Delete for everyone"), "first");
+        assert!(
+            has(&rows, "▌2 Delete for me"),
+            "under the cursor, the safer choice"
+        );
+
+        // Channels and groups only delete for everyone.
+        menu.set_allowed(Deletable {
+            for_everyone: true,
+            for_me: false,
+        });
+        assert_eq!(menu.choices, [crate::app::DeleteChoice::Everyone]);
+        assert!(!has(&render(&menu), "Delete for me"));
+    }
+
+    #[test]
+    fn the_reaction_popup_marks_the_cursor_and_yours_and_searches_by_name() {
+        let colors = Colors::default();
+        let mut menu = ReactMenu::new(5, "see you at 7".into());
+        let render = |menu: &mut ReactMenu| {
+            let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
+            terminal
+                .draw(|f| draw_react(f, f.area(), menu, &["❤"], &colors))
+                .unwrap();
+            terminal.backend().buffer().clone()
+        };
+        let has = |rows: &[String], needle: &str| rows.iter().any(|r| r.contains(needle));
+
+        let rows = buffer_rows(&render(&mut menu));
+        assert!(has(&rows, " React "));
+        assert!(has(&rows, "▎ see you at 7"), "says which message");
+        assert!(has(&rows, "Loading…"), "until TDLib answers");
+        assert!(
+            has(&rows, " X removes all yours, also in the chat"),
+            "you have ❤"
+        );
+
+        let emoji = ["👍", "👎", "❤", "🔥", "🥰", "👏", "😁", "🤔", "💔", "😍"];
+        menu.set_choices(emoji.map(String::from).to_vec(), &[]);
+        menu.move_by(3);
+        let buf = render(&mut menu);
+        let rows = buffer_rows(&buf);
+        assert!(has(&rows, "[🔥"), "the cursor is in brackets");
+        assert!(has(&rows, " fire  :fire:"), "and named under the grid");
+        let (x, y) = (0..buf.area.height)
+            .find_map(|y| {
+                let x = (0..buf.area.width).find(|&x| buf[(x, y)].symbol() == "❤\u{FE0F}")?;
+                Some((x, y))
+            })
+            .expect("❤ drawn two columns wide");
+        assert_eq!(buf[(x, y)].bg, colors.your_reaction, "yours is filled in");
+
+        menu.edit_query(|q| q.push_str("heart"));
+        let rows = buffer_rows(&render(&mut menu));
+        assert!(has(&rows, " / heart"));
+        assert!(!has(&rows, " X removes"), "X is typed while searching");
+        assert!(has(&rows, " red heart  :heart:"));
+        assert!(has(&rows, "Enter take back · Esc back"), "it's yours");
+        assert!(!has(&rows, "👍"), "{rows:#?}");
+
+        menu.edit_query(|q| q.push('z'));
+        assert!(has(
+            &buffer_rows(&render(&mut menu)),
+            "No emoji by that name"
+        ));
+    }
+
+    #[test]
+    fn jump_keys_are_hinted_only_where_they_work() {
+        use crate::messages::{Msg, ReplyTo, SendState, Sender};
+        let msg = |reply_to| Msg {
+            sender: Sender::User(2),
+            outgoing: false,
+            date: 0,
+            text: "text".into(),
+            source_text: "text".into(),
+            preview: None,
+            file: None,
+            photo: None,
+            links: Vec::new(),
+            link_ranges: Vec::new(),
+            styles: Vec::new(),
+            revealed: false,
+            forwarded: None,
+            poll: None,
+            card: None,
+            state: SendState::Sent,
+            reply_to,
+            editable: Editable::Text,
+            formatted: false,
+            edited: false,
+            album: 0,
+            reactions: Vec::new(),
+            keyboard: None,
+            pinned: false,
+            destruct: None,
+            hidden: None,
+            saveable: true,
+            voice: None,
+            video: None,
+            service: None,
+            mention: false,
+            unplayed: false,
+            image_file: None,
+        };
+        let mut open = OpenChat::new(1);
+        open.messages.insert(1, msg(None));
+        let to_first = ReplyTo {
+            message_id: Some(1),
+            quote: None,
+        };
+        open.messages.insert(2, msg(Some(to_first)));
+
+        let mut jumps = Jumps::default();
+        assert_eq!(
+            jump_hints(&open, &jumps),
+            ["`gd` go to replied"],
+            "newest is a reply"
+        );
+        open.selected = Some(1);
+        assert!(jump_hints(&open, &jumps).is_empty());
+        jumps.leave(crate::app::Jump {
+            chat_id: 1,
+            topic: None,
+            message_id: Some(2),
+        });
+        assert_eq!(jump_hints(&open, &jumps), ["`Ctrl-o` back"]);
+    }
+
+    #[test]
+    fn first_run_asks_for_api_credentials_and_says_where_to_get_them() {
+        let colors = Colors::default();
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|f| draw_login(f, &Login::new(LoginStep::ApiId), None, &colors))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let text: String = (0..buf.area.height)
+            .flat_map(|y| (0..buf.area.width).map(move |x| (x, y)))
+            .map(|(x, y)| buf[(x, y)].symbol())
+            .collect();
+        assert!(text.contains("Telegram API ID"));
+        assert!(text.contains("my.telegram.org"), "says where to get it");
+        assert!(text.contains("paste api_id"));
+        assert!(
+            buffer_rows(buf)
+                .iter()
+                .any(|r| r.contains("Or skip it all: cargo binstall tuigram-cli")),
+            "offers the app with a key, on one line; help text isn't cut off"
+        );
+    }
+
+    fn draw_login_rows(step: LoginStep, width: u16, height: u16) -> Vec<String> {
+        let colors = Colors::default();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| draw_login(f, &Login::new(step), None, &colors))
+            .unwrap();
+        buffer_rows(terminal.backend().buffer())
+    }
+
+    const LOGIN_LINK: &str = "tg://login?token=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
+
+    #[test]
+    fn the_phone_step_offers_qr_login_on_tab() {
+        let rows = draw_login_rows(LoginStep::Phone, 80, 24).concat();
+        assert!(
+            rows.contains("scanning a QR code"),
+            "help text isn't cut off"
+        );
+        assert!(rows.contains("Tab QR code"));
+    }
+
+    #[test]
+    fn qr_login_fits_the_code_and_where_to_scan_it_in_80_by_24() {
+        let colors = Colors::default();
+        let link = LOGIN_LINK.to_string();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                let login = Login::new(LoginStep::OtherDevice { link });
+                draw_login(f, &login, None, &colors)
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let rows = buffer_rows(buf);
+        let row = |needle: &str| rows.iter().any(|r| r.contains(needle));
+        assert!(row("Link Desktop"));
+        assert!(
+            row("point the camera at this code"),
+            "help text isn't cut off"
+        );
+        assert!(row("Esc use phone number"));
+
+        let code = qr::lines(LOGIN_LINK, &colors).unwrap();
+        let drawn: Vec<u16> = (0..buf.area.height)
+            .filter(|&y| rows[y as usize].contains(['█', '▀', '▄']))
+            .collect();
+        // The first and last rows are all margin.
+        assert_eq!(drawn.len(), code.len() - 2, "no row is cut off");
+        let light = (0..buf.area.width)
+            .filter(|&x| buf[(x, drawn[0])].bg == colors.qr_light)
+            .count();
+        assert_eq!(
+            light,
+            code[0].width(),
+            "only the code and its margin are light"
+        );
+    }
+
+    #[test]
+    fn a_terminal_too_small_for_the_qr_code_says_how_big_it_needs_to_be() {
+        let link = LOGIN_LINK.to_string();
+        let rows = draw_login_rows(LoginStep::OtherDevice { link }, 80, 20);
+        let text = rows.concat();
+        assert!(!text.contains('█'), "no cut-off code");
+        assert!(text.contains("Make the terminal at least"));
+        assert!(text.contains("QR code."), "help text isn't cut off");
+    }
+
+    /// The column where `needle` starts in a buffer row; every cell there is
+    /// one character.
+    fn column(row: &str, needle: &str) -> u16 {
+        row[..row.find(needle).unwrap()].chars().count() as u16
+    }
+
+    #[test]
+    fn commands_run_only_by_their_full_name() {
+        assert_eq!(Command::parse("logout"), Some(Command::Logout));
+        for typo in ["", "l", "log", "logou", "logout!", "Logout", " logout"] {
+            assert_eq!(Command::parse(typo), None, "{typo:?}");
+        }
+    }
+
+    #[test]
+    fn while_tab_goes_through_commands_the_one_put_in_is_marked() {
+        let colors = Colors::default();
+        let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
+        let tabbed = ("l".to_string(), 1);
+        terminal
+            .draw(|f| draw_commands(f, f.area(), "logout", Some(&tabbed), &colors))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let rows = buffer_rows(buf);
+        let row = |name| rows.iter().position(|r| r.contains(name)).unwrap() as u16;
+        let (leave, logout) = (row("leave"), row("logout"));
+        assert_eq!(buf[(5, logout)].bg, colors.selection);
+        assert_ne!(buf[(5, leave)].bg, colors.selection);
+        let x = column(&rows[leave as usize], "leave");
+        assert_eq!(
+            buf[(x + 2, leave)].fg,
+            colors.primary,
+            "still fits what was typed"
+        );
+    }
+
+    #[test]
+    fn the_command_list_shows_every_command_and_marks_what_is_typed() {
+        let colors = Colors::default();
+        let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
+        terminal
+            .draw(|f| draw_commands(f, f.area(), "lo", None, &colors))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let rows = buffer_rows(buf);
+        assert!(rows.iter().any(|r| r.contains("Tab completes")));
+        for command in Command::ALL {
+            let y = rows
+                .iter()
+                .position(|r| r.contains(command.about()))
+                .unwrap();
+            assert!(
+                rows[y].contains(command.name()),
+                "name and about on one row"
+            );
+        }
+        let y = rows.iter().position(|r| r.contains("logout")).unwrap() as u16;
+        let x = column(&rows[y as usize], "logout");
+        assert_eq!(buf[(x, y)].bg, colors.search, "typed part marked");
+        assert_eq!(buf[(x + 2, y)].fg, colors.primary, "rest of the name not");
+
+        terminal
+            .draw(|f| draw_commands(f, f.area(), "x", None, &colors))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let rows = buffer_rows(buf);
+        let y = rows.iter().position(|r| r.contains("logout")).unwrap() as u16;
+        let x = column(&rows[y as usize], "logout");
+        assert_eq!(buf[(x, y)].fg, colors.muted, "still listed, dimmed");
+    }
+
+    #[test]
+    fn popups_write_in_the_themes_text_color_whatever_the_terminals_is() {
+        for theme in Themes::built_in().list {
+            let colors = theme.colors.unwrap();
+            let mut menu = SettingsMenu {
+                selected: 0,
+                ..SettingsMenu::new(HelpTab::Settings, &Settings::default())
+            };
+            let settings = Settings {
+                theme: theme.id.clone(),
+                ..Settings::default()
+            };
+            let mut terminal = Terminal::new(TestBackend::new(70, 30)).unwrap();
+            terminal
+                .draw(|f| {
+                    draw_settings(
+                        f,
+                        &mut menu,
+                        &settings,
+                        &Themes::built_in(),
+                        &Sounds::built_in(),
+                        false,
+                        &colors,
+                    )
+                })
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            let rows = buffer_rows(buf);
+            let y = rows
+                .iter()
+                .position(|r| r.contains("A gap between chats"))
+                .unwrap();
+            let x = (0..buf.area.width)
+                .find(|&x| buf[(x, y as u16)].symbol() == "A")
+                .unwrap();
+            assert_eq!(buf[(x, y as u16)].fg, colors.fg, "{}", theme.id);
+        }
+    }
+
+    #[test]
+    fn keys_in_hints_stand_out_from_what_they_do() {
+        let colors = Colors::default();
+        let muted = Style::new().fg(colors.muted);
+        let spans = hint_spans(
+            "  `Alt-Enter` or `Ctrl-j` new line · `/` search",
+            muted,
+            &colors,
+        );
+        let parts: Vec<(&str, bool)> = spans
+            .iter()
+            .map(|s| (s.content.as_ref(), s.style.fg == Some(colors.accent)))
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("  ", false),
+                ("Alt-Enter", true),
+                (" or ", false),
+                ("Ctrl-j", true),
+                (" new line · ", false),
+                ("/", true),
+                (" search", false),
+            ]
+        );
+        let plain = hint_spans("Sending…", muted, &colors);
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].style, muted);
+    }
+
+    #[test]
+    fn truncate_never_goes_over_with_emoji_sequences() {
+        let hearts = "❤️".repeat(100);
+        for max in [1, 2, 3, 10, 51] {
+            let cut = truncate(&hearts, max);
+            assert!(cut.width() <= max, "{max}: {cut:?} is {}", cut.width());
+        }
+        assert_eq!(truncate("short", 10), "short");
+        // Hearts, then thousands of zero-width selectors: cut quickly.
+        let crafted = "❤️".repeat(50) + &"\u{fe0f}".repeat(4000);
+        let started = std::time::Instant::now();
+        let cut = truncate(&crafted, 71);
+        assert!(cut.width() <= 71 && cut.ends_with('…'));
+        // Quadratic work took seconds; a loaded machine still does this in far
+        // less than one.
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(truncate("abcdef", 4), "abc…");
+    }
+
+    #[test]
+    fn a_long_host_in_a_link_warning_keeps_its_end() {
+        let colors = Colors::default();
+        let host = "bank.com.secure-session-verification-portal-login-account.evil.example";
+        let url = format!("https://{host}/");
+        let mut confirm = Confirm::new(
+            "Open this link?",
+            vec![
+                "The text says: bank.com".into(),
+                format!("Full address:  {url}"),
+            ],
+            crate::app::Confirmed::OpenLink(url),
+        );
+        confirm.site = Some(crate::app::Site::link(host.into()));
+        for width in [60, 78, 80] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
+            terminal
+                .draw(|f| draw_confirm(f, f.area(), &confirm, &colors))
+                .unwrap();
+            let rows = buffer_rows(terminal.backend().buffer());
+            let site = rows.iter().find(|r| r.contains("It goes to:")).unwrap();
+            assert!(site.contains("evil.example"), "{width}: {site}");
+        }
+        assert_eq!(truncate_start("abcdef", 4), "…def");
+        assert_eq!(truncate_start("abc", 4), "abc");
+    }
+
+    #[test]
+    fn a_disguised_link_asks_first_and_shows_where_it_goes() {
+        let colors = Colors::default();
+        let mut confirm = Confirm::new(
+            "Open this link?",
+            vec![
+                "The text says: bank.com".into(),
+                "Full address:  https://evil.example/login".into(),
+            ],
+            crate::app::Confirmed::OpenLink("https://evil.example/login".into()),
+        );
+        confirm.site = Some(crate::app::Site::link("evil.example".into()));
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        terminal
+            .draw(|f| draw_confirm(f, f.area(), &confirm, &colors))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let rows = buffer_rows(buf);
+        let row = |needle: &str| rows.iter().position(|r| r.contains(needle));
+        assert!(row("Open this link?").is_some());
+        assert!(row("The text says: bank.com").is_some());
+        assert!(row("It goes to:    evil.example").is_some());
+        assert!(row("Full address:  https://evil.example/login").is_some());
+        let keys = row("y open · Esc cancel").expect("says how to answer");
+        let x = column(&rows[keys], "y open");
+        assert_eq!(
+            buf[(x - 2, keys as u16)].fg,
+            colors.warning,
+            "warning border"
+        );
+    }
+
+    #[test]
+    fn telegrams_verdict_on_a_chat_to_join_cant_be_pushed_out_by_a_long_name() {
+        let colors = Colors::default();
+        let padded = format!("Official Support{} ✓", "\u{2800}".repeat(120));
+        let mut confirm = Confirm::new(
+            "Join this group?",
+            vec![padded, "A group with 5000 members.".into()],
+            crate::app::Confirmed::JoinLink {
+                link: "https://t.me/+x".into(),
+                request: "https://t.me/+x".into(),
+                channel: false,
+            },
+        );
+        confirm.badge = Some(Badge::Scam);
+        let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
+        terminal
+            .draw(|f| draw_confirm(f, f.area(), &confirm, &colors))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let rows = buffer_rows(buf);
+        let verdict = rows
+            .iter()
+            .position(|r| r.contains("Telegram marks it as a SCAM"))
+            .expect("its own line");
+        let name = rows.iter().position(|r| r.contains("Official")).unwrap();
+        assert!(verdict < name, "before the name: {rows:#?}");
+        // The name wraps, but only so far: what follows it stays in sight.
+        let about = rows
+            .iter()
+            .position(|r| r.contains("A group with 5000 members."))
+            .expect("not pushed out");
+        assert_eq!(about, name + CONFIRM_LINE_ROWS, "{rows:#?}");
+        let x = column(&rows[verdict], "SCAM");
+        assert_eq!(buf[(x, verdict as u16)].fg, colors.error);
+        let keys = rows.iter().position(|r| r.contains("y join")).unwrap();
+        let x = column(&rows[keys], "y join");
+        assert_eq!(buf[(x - 2, keys as u16)].fg, colors.error, "red border");
+    }
+
+    #[test]
+    fn highlight_marks_every_match() {
+        let colors = Colors::default();
+        let spans = highlight("Alice & ALI", "ali", Style::new(), &colors);
+        let lit: Vec<&str> = spans
+            .iter()
+            .filter(|s| s.style.bg == Some(colors.search))
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert_eq!(lit, ["Ali", "ALI"]);
+        let all: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(all, "Alice & ALI");
+    }
+
+    #[test]
+    fn highlighted_chats_get_their_own_title_color() {
+        let colors = Colors::default();
+        let mut chats = crate::chats::Chats::default();
+        chats.set_my_id(7);
+        chats.set_highlighted(&[3, 7]);
+        assert_eq!(title_style(&chats, 3, &colors).fg, Some(colors.highlighted));
+        assert_eq!(
+            title_style(&chats, 7, &colors).fg,
+            Some(colors.highlighted),
+            "a highlight beats the Saved Messages color"
+        );
+        chats.toggle_highlight(7);
+        assert_eq!(title_style(&chats, 7, &colors).fg, Some(colors.primary));
+        assert_eq!(title_style(&chats, 4, &colors).fg, None);
+    }
+
+    #[test]
+    fn the_settings_list_the_sounds_after_the_checkboxes_and_mark_the_one_in_use() {
+        let settings = Settings {
+            notification_sound: Some("pop".into()),
+            ..Settings::default()
+        };
+        let mut menu = SettingsMenu {
+            selected: SettingsMenu::SOUNDS,
+            ..SettingsMenu::new(HelpTab::Settings, &settings)
+        };
+        let (themes, sounds) = (Themes::built_in(), Sounds::built_in());
+        let colors = Colors::default();
+        let mut terminal = Terminal::new(TestBackend::new(70, 60)).unwrap();
+        let mut draw = |menu: &mut SettingsMenu, over_ssh| {
+            terminal
+                .draw(|f| draw_settings(f, menu, &settings, &themes, &sounds, over_ssh, &colors))
+                .unwrap();
+            buffer_rows(terminal.backend().buffer())
+        };
+        let rows = draw(&mut menu, false);
+        let at = |needle: &str| rows.iter().position(|r| r.contains(needle)).unwrap();
+        assert!(at("Sound for new messages") > at("Take the ones others start"));
+        let focused = at("Also while tuigram's window is focused");
+        assert_eq!(focused, at("Sound for new messages") + 1);
+        assert!(rows[focused].contains("[ ]"), "off unless asked for");
+        assert_eq!(at("None"), focused + 1);
+        assert!(rows[at("None")].contains("▌ ○"), "cursor on None");
+        assert!(rows[at("Pop")].contains("●"), "Pop is in use");
+        for sound in ["Ding", "Chime", "Trill", "Knock"] {
+            assert!(rows[at(sound)].contains("○"), "{sound}");
+        }
+        assert!(rows.iter().any(|r| r.contains("Enter or Space use")));
+        assert!(!rows.iter().any(|r| r.contains("SSH")));
+
+        let rows = draw(&mut menu, true);
+        let at = |needle: &str| rows.iter().position(|r| r.contains(needle)).unwrap();
+        assert_eq!(
+            at("Not played over SSH"),
+            at("Sound for new messages") + 1,
+            "said under the heading"
+        );
+    }
+
+    #[test]
+    fn settings_list_every_theme_last_and_mark_the_saved_one() {
+        // On Latte while Mocha is saved.
+        let mut menu = SettingsMenu {
+            selected: SettingsMenu::themes(&Sounds::built_in()),
+            ..SettingsMenu::new(HelpTab::Settings, &Settings::default())
+        };
+        let themes = Themes::built_in();
+        let colors = themes.colors("latte").unwrap();
+        // Tall enough for the checkboxes and the sounds above the themes.
+        let mut terminal = Terminal::new(TestBackend::new(60, 60)).unwrap();
+        terminal
+            .draw(|f| {
+                draw_settings(
+                    f,
+                    &mut menu,
+                    &Settings::default(),
+                    &themes,
+                    &Sounds::built_in(),
+                    false,
+                    &colors,
+                )
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let rows = buffer_rows(buf);
+        let at = |needle: &str| rows.iter().position(|r| r.contains(needle)).unwrap();
+        let row = |needle: &str| &rows[at(needle)];
+
+        assert!(row("Settings").contains("Settings"));
+        assert!(
+            at("Theme") > at("Back to Normal mode"),
+            "after the checkboxes"
+        );
+        assert!(row("Catppuccin Latte").contains("▌ ○"), "cursor on Latte");
+        assert!(row("Catppuccin Frappé").contains("○"));
+        assert!(row("Catppuccin Macchiato").contains("○"));
+        assert!(row("Catppuccin Mocha").contains("●"), "Mocha is saved");
+        for theme in [
+            "Tokyo Night",
+            "Dracula",
+            "Gruvbox Dark",
+            "Nord",
+            "Rosé Pine",
+        ] {
+            assert!(row(theme).contains("○"), "{theme}");
+        }
+
+        // The popup paints its own background, so it covers what's below.
+        let y = rows.iter().position(|r| r.contains("Frappé")).unwrap() as u16;
+        let x = (0..buf.area.width)
+            .find(|&x| buf[(x, y)].symbol() == "C")
+            .unwrap();
+        assert_eq!(buf[(x, y)].bg, colors.popup_bg);
+    }
+
+    #[test]
+    fn the_settings_scroll_to_the_cursor_and_dim_a_theme_that_cant_be_used() {
+        let dir = std::env::temp_dir().join(format!("tuigram-popup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("zz-broken.toml"), "inherits = 3").unwrap();
+        let themes = Themes::load(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let colors = Colors::default();
+        let mut menu = SettingsMenu::new(HelpTab::Settings, &Settings::default());
+        // Too short for every row.
+        let mut terminal = Terminal::new(TestBackend::new(70, 16)).unwrap();
+        let mut draw = |menu: &mut SettingsMenu| {
+            terminal
+                .draw(|f| {
+                    draw_settings(
+                        f,
+                        menu,
+                        &Settings::default(),
+                        &themes,
+                        &Sounds::built_in(),
+                        false,
+                        &colors,
+                    )
+                })
+                .unwrap();
+            terminal.backend().buffer().clone()
+        };
+        let has = |rows: &[String], needle: &str| rows.iter().any(|r| r.contains(needle));
+
+        let rows = buffer_rows(&draw(&mut menu));
+        assert!(has(&rows, "Notifications") && !has(&rows, "Rosé Pine"));
+
+        // On the last theme, the lines after it show too.
+        menu.selected = SettingsMenu::themes(&Sounds::built_in()) + themes.list.len() - 1;
+        let buf = draw(&mut menu);
+        let rows = buffer_rows(&buf);
+        assert!(
+            has(&rows, "▌ ○ zz-broken"),
+            "the user's after the built-in ones"
+        );
+        assert!(has(&rows, "Your own themes go in"));
+        assert!(!has(&rows, "Notifications"), "scrolled past");
+        let y = rows.iter().position(|r| r.contains("zz-broken")).unwrap();
+        let x = column(&rows[y], "zz-broken");
+        assert_eq!(buf[(x, y as u16)].fg, colors.muted, "dimmed");
+
+        // Back up on the first theme, its heading shows above it.
+        menu.selected = SettingsMenu::themes(&Sounds::built_in());
+        let rows = buffer_rows(&draw(&mut menu));
+        let at = |needle: &str| rows.iter().position(|r| r.contains(needle)).unwrap();
+        assert_eq!(at("Catppuccin Latte"), at("Theme") + 1);
+        assert!(!has(&rows, "Notifications"));
+    }
+
+    #[test]
+    fn notifications_show_as_a_checkbox() {
+        let colors = Colors::default();
+        let mut menu = SettingsMenu {
+            selected: SettingsMenu::NOTIFICATIONS,
+            ..SettingsMenu::new(HelpTab::Settings, &Settings::default())
+        };
+        let mut terminal = Terminal::new(TestBackend::new(70, 14)).unwrap();
+        let mut draw = |notifications| {
+            let settings = Settings {
+                notifications,
+                ..Settings::default()
+            };
+            terminal
+                .draw(|f| {
+                    draw_settings(
+                        f,
+                        &mut menu,
+                        &settings,
+                        &Themes::built_in(),
+                        &Sounds::built_in(),
+                        false,
+                        &colors,
+                    )
+                })
+                .unwrap();
+            buffer_rows(terminal.backend().buffer())
+        };
+        let row = |rows: &[String], needle: &str| {
+            rows.iter().find(|r| r.contains(needle)).unwrap().clone()
+        };
+
+        let rows = draw(Notifications::Auto);
+        assert!(row(&rows, "Notifications").contains("Notifications"));
+        assert!(row(&rows, "New messages").contains("▌ [✓] New messages"));
+        assert!(
+            row(&rows, "Space change").contains("Esc close"),
+            "key hints"
+        );
+
+        let rows = draw(Notifications::Off);
+        assert!(row(&rows, "New messages").contains("▌ [ ] New messages"));
+    }
+
+    #[test]
+    fn gaps_and_normal_mode_after_sending_are_checkboxes() {
+        let colors = Colors::default();
+        let mut menu = SettingsMenu {
+            selected: SettingsMenu::AFTER_SEND,
+            ..SettingsMenu::new(HelpTab::Settings, &Settings::default())
+        };
+        let mut terminal = Terminal::new(TestBackend::new(70, 22)).unwrap();
+        let mut draw = |gaps, normal_after_send| {
+            let settings = Settings {
+                chat_gaps: gaps,
+                block_gaps: gaps,
+                normal_after_send,
+                ..Settings::default()
+            };
+            terminal
+                .draw(|f| {
+                    draw_settings(
+                        f,
+                        &mut menu,
+                        &settings,
+                        &Themes::built_in(),
+                        &Sounds::built_in(),
+                        false,
+                        &colors,
+                    )
+                })
+                .unwrap();
+            buffer_rows(terminal.backend().buffer())
+        };
+        let row = |rows: &[String], needle: &str| {
+            rows.iter().find(|r| r.contains(needle)).unwrap().clone()
+        };
+
+        let rows = draw(true, false);
+        assert!(row(&rows, "Chat list").contains("Chat list"));
+        assert!(row(&rows, "A gap between chats").contains("  [✓] A gap between chats"));
+        assert!(row(&rows, "Messages").contains("Messages"));
+        assert!(row(&rows, "A gap between messages").contains("  [✓] A gap between messages"));
+        assert!(row(&rows, "Composer").contains("Composer"));
+        assert!(row(&rows, "Back to Normal").contains("▌ [ ] Back to Normal mode after sending"));
+        assert!(row(&rows, "Space change").contains("Esc close"));
+
+        let rows = draw(false, true);
+        assert!(row(&rows, "A gap between chats").contains("[ ] A gap between chats"));
+        assert!(row(&rows, "A gap between messages").contains("[ ] A gap between"));
+        assert!(row(&rows, "Back to Normal").contains("▌ [✓] Back to Normal mode"));
+    }
+
+    #[test]
+    fn in_russian_the_login_screen_says_every_step_in_full() {
+        crate::lang::set(crate::lang::Lang::Ru);
+        let rows = draw_login_rows(LoginStep::Phone, 80, 24);
+        let text = rows.concat();
+        assert!(text.contains(" Вход "), "{rows:#?}");
+        assert!(text.contains("Номер телефона"));
+        assert!(
+            text.contains("телефоне."),
+            "help text isn't cut off: {rows:#?}"
+        );
+        assert!(text.contains("Enter отправить · Tab QR-код · Ctrl-c выход"));
+
+        let rows = draw_login_rows(LoginStep::ApiId, 80, 24);
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("Или без всего этого: cargo binstall tuigram-cli")),
+            "the last line isn't cut off: {rows:#?}"
+        );
+
+        let bad = LoginStep::BadProxy {
+            from: "TG_PROXY",
+            why: "Unsupported proxy secret".into(),
+        };
+        let rows = draw_login_rows(bad, 80, 24);
+        let text = rows.concat();
+        assert!(text.contains("Не удаётся использовать TG_PROXY"));
+        assert!(
+            text.contains("прокси."),
+            "help text isn't cut off: {rows:#?}"
+        );
+
+        let link = LOGIN_LINK.to_string();
+        let step = LoginStep::OtherDevice { link: link.clone() };
+        let rows = draw_login_rows(step, 80, 24);
+        let text = rows.concat();
+        assert!(text.contains("Отсканируйте QR-код"));
+        assert!(text.contains("код."), "help text isn't cut off: {rows:#?}");
+        assert!(text.contains("Esc войти по номеру · Ctrl-c выход"));
+        let text = draw_login_rows(LoginStep::OtherDevice { link }, 80, 20).concat();
+        assert!(text.contains("64×24"), "{text}");
+    }
+
+    #[test]
+    fn in_russian_popups_are_wide_enough_for_their_keys() {
+        crate::lang::set(crate::lang::Lang::Ru);
+        let colors = Colors::default();
+        let render = |width, draw: &dyn Fn(&mut Frame)| {
+            let mut terminal = Terminal::new(TestBackend::new(width, 14)).unwrap();
+            terminal.draw(|f| draw(f)).unwrap();
+            buffer_rows(terminal.backend().buffer())
+        };
+        let has = |rows: &[String], needle: &str| rows.iter().any(|r| r.contains(needle));
+
+        let menu = DeleteMenu {
+            message_id: 5,
+            snippet: "до встречи".into(),
+            choices: Vec::new(),
+            selected: 0,
+        };
+        let rows = render(60, &|f| draw_delete(f, f.area(), &menu, &colors));
+        assert!(has(&rows, " Удалить сообщение "));
+        assert!(has(&rows, "Проверка…"), "until TDLib answers");
+        assert!(has(&rows, "Enter удалить · Esc отмена"));
+
+        let menu = PickMenu {
+            action: MenuAction::Copy,
+            targets: vec![Target::Link("https://x.dev".into())],
+            selected: 0,
+        };
+        let rows = render(70, &|f| draw_menu(f, f.area(), &menu, &colors));
+        assert!(has(&rows, " Скопировать "));
+        assert!(
+            has(&rows, "Enter скопировать · 1-9 выбор · Esc закрыть"),
+            "the keys aren't cut off: {rows:#?}"
+        );
+
+        let menu = VoteMenu {
+            message_id: 5,
+            question: "Куда?".into(),
+            answers: vec!["Сюда".into(), "Туда".into()],
+            ticked: vec![false, false],
+            several: true,
+            can_retract: true,
+            selected: 0,
+        };
+        let rows = render(70, &|f| draw_vote(f, f.area(), &menu, &colors));
+        assert!(has(&rows, " Голосование "));
+        assert!(has(&rows, "Отменить голос"));
+        assert!(
+            has(&rows, "Space отметить · Enter голосовать · Esc закрыть"),
+            "the keys aren't cut off: {rows:#?}"
+        );
+
+        let confirm = Confirm::new(
+            "Выйти из аккаунта?",
+            vec!["Затем можно войти снова.".into()],
+            Confirmed::Logout,
+        );
+        let rows = render(70, &|f| draw_confirm(f, f.area(), &confirm, &colors));
+        assert!(
+            has(&rows, " y выйти из аккаунта · Esc отмена "),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
+    fn in_russian_who_is_typing_agrees_with_how_many_are() {
+        use tdlib_rs::enums::{ChatAction, MessageSender};
+        use tdlib_rs::types::MessageSenderUser;
+
+        crate::lang::set(crate::lang::Lang::Ru);
+        let mut chats = crate::chats::Chats::default();
+        chats.add_local(1, "Leo", None).is_private = true;
+        chats.add_local(-100, "Rustaceans", None);
+        let user = |user_id| MessageSender::User(MessageSenderUser { user_id });
+        chats.set_action(1, None, &user(7), &ChatAction::RecordingVoiceNote);
+        chats.set_action(-100, None, &user(7), &ChatAction::Typing);
+        let users = std::collections::HashMap::from([
+            (7, "Leo".to_string()),
+            (8, "Maya".to_string()),
+            (9, "Sam".to_string()),
+        ]);
+        let doing = |chats: &crate::chats::Chats, id| {
+            let names = messages::Names {
+                users: &users,
+                chats,
+            };
+            activity(chats.get(id).unwrap(), &names, None)
+        };
+        assert_eq!(doing(&chats, 1).as_deref(), Some("записывает голосовое…"));
+        assert_eq!(doing(&chats, -100).as_deref(), Some("Leo печатает…"));
+
+        chats.set_action(-100, None, &user(8), &ChatAction::Typing);
+        assert_eq!(doing(&chats, -100).as_deref(), Some("Leo и Maya печатают…"));
+        chats.set_action(-100, None, &user(9), &ChatAction::Typing);
+        assert_eq!(doing(&chats, -100).as_deref(), Some("3 человека печатают…"));
+    }
+
+    #[test]
+    fn in_vietnamese_the_login_screen_says_every_step_in_full() {
+        crate::lang::set(crate::lang::Lang::Vi);
+        let rows = draw_login_rows(LoginStep::Phone, 80, 24);
+        let text = rows.concat();
+        assert!(text.contains(" Đăng nhập "), "{rows:#?}");
+        assert!(text.contains("Số điện thoại"));
+        assert!(
+            text.contains("thoại."),
+            "help text isn't cut off: {rows:#?}"
+        );
+        assert!(text.contains("Enter gửi · Tab mã QR · Ctrl-c thoát"));
+
+        let rows = draw_login_rows(LoginStep::ApiId, 80, 24);
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("Hoặc bỏ qua tất cả: cargo binstall tuigram-cli")),
+            "the last line isn't cut off: {rows:#?}"
+        );
+
+        let bad = LoginStep::BadProxy {
+            from: "TG_PROXY",
+            why: "Unsupported proxy secret".into(),
+        };
+        let rows = draw_login_rows(bad, 80, 24);
+        let text = rows.concat();
+        assert!(text.contains("Không thể dùng TG_PROXY"));
+        assert!(
+            text.contains("proxy."),
+            "help text isn't cut off: {rows:#?}"
+        );
+
+        let link = LOGIN_LINK.to_string();
+        let step = LoginStep::OtherDevice { link: link.clone() };
+        let rows = draw_login_rows(step, 80, 24);
+        let text = rows.concat();
+        assert!(text.contains("Quét mã QR"));
+        assert!(text.contains("này."), "help text isn't cut off: {rows:#?}");
+        assert!(text.contains("Esc dùng số điện thoại · Ctrl-c thoát"));
+        let rows = draw_login_rows(LoginStep::OtherDevice { link }, 80, 20);
+        let text = rows.concat();
+        assert!(text.contains("64 cột × 24"), "{rows:#?}");
+        assert!(text.contains("QR."), "help text isn't cut off: {rows:#?}");
+    }
+
+    #[test]
+    fn in_vietnamese_popups_are_wide_enough_for_their_keys() {
+        crate::lang::set(crate::lang::Lang::Vi);
+        let colors = Colors::default();
+        let render = |width, draw: &dyn Fn(&mut Frame)| {
+            let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
+            terminal.draw(|f| draw(f)).unwrap();
+            buffer_rows(terminal.backend().buffer())
+        };
+        let has = |rows: &[String], needle: &str| rows.iter().any(|r| r.contains(needle));
+
+        let menu = DeleteMenu {
+            message_id: 5,
+            snippet: "hẹn gặp lại".into(),
+            choices: Vec::new(),
+            selected: 0,
+        };
+        let rows = render(60, &|f| draw_delete(f, f.area(), &menu, &colors));
+        assert!(has(&rows, " Xóa tin nhắn "));
+        assert!(has(&rows, "Đang kiểm tra…"), "until TDLib answers");
+        assert!(has(&rows, "Enter xóa · Esc hủy"));
+
+        let menu = PickMenu {
+            action: MenuAction::Copy,
+            targets: vec![Target::Link("https://x.dev".into())],
+            selected: 0,
+        };
+        let rows = render(70, &|f| draw_menu(f, f.area(), &menu, &colors));
+        assert!(has(&rows, " Sao chép "));
+        assert!(
+            has(&rows, "Enter sao chép · 1-9 chọn · Esc đóng"),
+            "the keys aren't cut off: {rows:#?}"
+        );
+
+        let menu = VoteMenu {
+            message_id: 5,
+            question: "Đi đâu?".into(),
+            answers: vec!["Đây".into(), "Kia".into()],
+            ticked: vec![false, false],
+            several: true,
+            can_retract: true,
+            selected: 0,
+        };
+        let rows = render(70, &|f| draw_vote(f, f.area(), &menu, &colors));
+        assert!(has(&rows, " Bỏ phiếu "));
+        assert!(has(&rows, "Rút lại phiếu bầu"));
+        assert!(
+            has(&rows, "Space đánh dấu · Enter bỏ phiếu · Esc đóng"),
+            "the keys aren't cut off: {rows:#?}"
+        );
+
+        // The `R` popup has a width of its own.
+        let mut menu = ReactMenu::new(5, "hẹn gặp lại".into());
+        let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
+        terminal
+            .draw(|f| draw_react(f, f.area(), &mut menu, &["❤"], &colors))
+            .unwrap();
+        let rows = buffer_rows(terminal.backend().buffer());
+        assert!(has(&rows, " Thả cảm xúc "));
+        assert!(
+            has(&rows, " X gỡ hết cảm xúc, cả trong trò chuyện"),
+            "{rows:#?}"
+        );
+        assert!(
+            has(&rows, "/ tìm · Enter thả cảm xúc · Esc đóng"),
+            "the keys aren't cut off: {rows:#?}"
+        );
+    }
+
+    #[test]
+    fn in_vietnamese_who_is_typing_is_said_in_its_own_order() {
+        use tdlib_rs::enums::{ChatAction, MessageSender};
+        use tdlib_rs::types::MessageSenderUser;
+
+        crate::lang::set(crate::lang::Lang::Vi);
+        let mut chats = crate::chats::Chats::default();
+        chats.add_local(-100, "Rustaceans", None);
+        let user = |user_id| MessageSender::User(MessageSenderUser { user_id });
+        chats.set_action(-100, None, &user(7), &ChatAction::Typing);
+        let users = std::collections::HashMap::from([
+            (7, "Leo".to_string()),
+            (8, "Maya".to_string()),
+            (9, "Sam".to_string()),
+        ]);
+        let doing = |chats: &crate::chats::Chats| {
+            let names = messages::Names {
+                users: &users,
+                chats,
+            };
+            activity(chats.get(-100).unwrap(), &names, None).unwrap()
+        };
+        // The words for what they do come from the chat list's own table.
+        let typing = crate::chats::doing_words("typing", true);
+        assert_eq!(doing(&chats), format!("Leo {typing}…"));
+        chats.set_action(-100, None, &user(8), &ChatAction::Typing);
+        assert_eq!(doing(&chats), format!("Leo và Maya {typing}…"));
+        chats.set_action(-100, None, &user(9), &ChatAction::Typing);
+        assert_eq!(doing(&chats), format!("3 người {typing}…"));
+    }
+
+    #[test]
+    fn in_vietnamese_the_status_bar_names_the_mode_and_back_follows_the_list() {
+        let dir = std::env::temp_dir().join("tuigram-test-vietnamese-status");
+        std::fs::create_dir_all(&dir).unwrap();
+        let tg = crate::tg::Tg::detached(tokio::sync::mpsc::unbounded_channel().0);
+        let mut app = crate::demo::demo_app(tg, no_images(), &dir);
+        crate::lang::set(crate::lang::Lang::Vi);
+        app.focus = Focus::Topics;
+        app.settings.chat_list_side = Side::Right;
+        let colors = Colors::default();
+        let mut terminal = Terminal::new(TestBackend::new(200, 1)).unwrap();
+        terminal
+            .draw(|f| draw_status(f, &app, f.area(), &colors))
+            .unwrap();
+        let row = buffer_rows(terminal.backend().buffer()).concat();
+        assert!(row.starts_with(" THƯỜNG "), "{row}");
+        assert!(row.contains("l quay lại"), "{row}");
+        assert!(!row.contains("h quay lại"), "{row}");
+    }
+}

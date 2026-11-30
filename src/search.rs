@@ -1,0 +1,689 @@
+//! `/` search: matching text against a query, and the state of a message
+//! search in the open chat, with the filters it can take (`from:@alice
+//! has:photo before:2025-10-01`).
+
+use std::ops::Range;
+
+use chrono::{Local, NaiveDate, TimeZone};
+use tdlib_rs::enums::SearchMessagesFilter;
+
+use crate::lang;
+use crate::messages::{Msg, Sender};
+use crate::tg::Found;
+
+/// What a `/` search in a chat asks TDLib for: its words, and the filters
+/// typed with them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Query {
+    /// The words to find, without the filters; what's highlighted.
+    pub words: String,
+    /// `from:`: who sent it.
+    pub from: Option<Who>,
+    /// `has:`: what's in it.
+    pub has: Option<Has>,
+    /// `before:`: sent before this unix time, the start of the day typed.
+    pub before: Option<i32>,
+    /// `after:`: sent at this unix time or later, the start of the day
+    /// typed, so that day counts.
+    pub after: Option<i32>,
+}
+
+/// Who `from:` means. The app turns `Me` and `Name` into a sender, and a
+/// username it knows too; TDLib looks up the rest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Who {
+    Me,
+    /// `from:Alice`: someone whose name has this in it, among the senders
+    /// of the messages loaded.
+    Name(String),
+    /// `from:@alice`, without the @.
+    Username(String),
+    Sender(Sender),
+}
+
+/// What `has:` looks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Has {
+    Photo,
+    Video,
+    /// Photos and videos.
+    Media,
+    File,
+    Link,
+    Voice,
+    /// A video message: the round ones.
+    Note,
+    Gif,
+    Audio,
+}
+
+impl Has {
+    /// Every kind, by the word `has:` takes.
+    pub const ALL: [(&'static str, Has); 9] = [
+        ("photo", Has::Photo),
+        ("video", Has::Video),
+        ("media", Has::Media),
+        ("file", Has::File),
+        ("link", Has::Link),
+        ("voice", Has::Voice),
+        ("note", Has::Note),
+        ("gif", Has::Gif),
+        ("audio", Has::Audio),
+    ];
+
+    pub fn tdlib(self) -> SearchMessagesFilter {
+        match self {
+            Has::Photo => SearchMessagesFilter::Photo,
+            Has::Video => SearchMessagesFilter::Video,
+            Has::Media => SearchMessagesFilter::PhotoAndVideo,
+            Has::File => SearchMessagesFilter::Document,
+            Has::Link => SearchMessagesFilter::Url,
+            Has::Voice => SearchMessagesFilter::VoiceNote,
+            Has::Note => SearchMessagesFilter::VideoNote,
+            Has::Gif => SearchMessagesFilter::Animation,
+            Has::Audio => SearchMessagesFilter::Audio,
+        }
+    }
+}
+
+/// The filters a search takes, as typed.
+pub const FILTERS: [&str; 4] = ["from:", "has:", "before:", "after:"];
+
+/// Reads a `/` search typed in a chat: filters anywhere among the words,
+/// each at most once. Says what's wrong with one that can't be read.
+pub fn parse(typed: &str) -> Result<Query, String> {
+    let mut query = Query::default();
+    let mut words = Vec::new();
+    let mut seen = Vec::new();
+    for token in typed.split_whitespace() {
+        let lower = token.to_lowercase();
+        let Some(key) = FILTERS.into_iter().find(|f| lower.starts_with(f)) else {
+            words.push(token);
+            continue;
+        };
+        let value = &token[key.len()..];
+        if seen.contains(&key) {
+            return Err(lang::f("Only one {key} at a time", &[("key", &key)]));
+        }
+        seen.push(key);
+        match key {
+            // `from:this` is everyone in the chat the search is in: no
+            // sender filter at all.
+            "from:" if value.eq_ignore_ascii_case("this") => {}
+            "from:" => query.from = Some(who(value)?),
+            "has:" => {
+                let kind = Has::ALL
+                    .into_iter()
+                    .find(|(name, _)| value.eq_ignore_ascii_case(name))
+                    .ok_or(lang::t(
+                        "has: takes photo, video, media, file, link, voice, note, gif or audio",
+                    ))?;
+                query.has = Some(kind.1);
+            }
+            "before:" => query.before = Some(day_start(value)?),
+            _ => query.after = Some(day_start(value)?),
+        }
+    }
+    query.words = words.join(" ");
+    if query.words.is_empty() && query.from.is_none() && query.has.is_none() {
+        return Err(lang::t("Add words, from: or has: to search for").into());
+    }
+    if let (Some(before), Some(after)) = (query.before, query.after)
+        && after >= before
+    {
+        return Err(lang::t("after: has to be a day before before:").into());
+    }
+    Ok(query)
+}
+
+fn who(value: &str) -> Result<Who, String> {
+    match value {
+        "" | "@" => Err(lang::t("from: takes me, @username or a name, like from:@alice").into()),
+        _ if value.eq_ignore_ascii_case("me") => Ok(Who::Me),
+        _ => Ok(match value.strip_prefix('@') {
+            Some(name) => Who::Username(name.to_string()),
+            None => Who::Name(value.to_string()),
+        }),
+    }
+}
+
+/// The start of a day typed like 2025-10-01, in local time, as a unix time.
+fn day_start(value: &str) -> Result<i32, String> {
+    let wrong = || {
+        lang::f(
+            "Dates are like 2025-10-01, not \"{value}\"",
+            &[("value", &value)],
+        )
+    };
+    let day = NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| wrong())?;
+    let start = Local
+        .from_local_datetime(&day.and_hms_opt(0, 0, 0).ok_or_else(wrong)?)
+        .earliest()
+        .ok_or_else(wrong)?;
+    i32::try_from(start.timestamp()).map_err(|_| wrong())
+}
+
+/// What Tab can put in place of the last word of a search typed so far,
+/// each as the whole search: a filter's name, what `has:` takes, one of
+/// `people` (`me`, `@username`s) after `from:`, or `today` after
+/// `before:` and `after:`.
+pub fn complete(typed: &str, people: &[String], today: &str) -> Vec<String> {
+    // After the last space, which may be wider than a byte (a no-break
+    // space).
+    let start = typed
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let (head, word) = typed.split_at(start);
+    let lower = word.to_lowercase();
+    let with = |key: &str, values: Vec<&str>| -> Vec<String> {
+        let typed = lower[key.len()..].to_string();
+        values
+            .into_iter()
+            .filter(|v| v.to_lowercase().starts_with(&typed))
+            .map(|v| format!("{head}{key}{v}"))
+            .collect()
+    };
+    match FILTERS.into_iter().find(|f| lower.starts_with(f)) {
+        Some("has:") => with("has:", Has::ALL.iter().map(|(name, _)| *name).collect()),
+        Some("from:") => with("from:", people.iter().map(String::as_str).collect()),
+        Some(key) if lower == key => vec![format!("{head}{key}{today}")],
+        Some(_) => Vec::new(),
+        None => FILTERS
+            .into_iter()
+            .filter(|f| f.starts_with(&lower))
+            .map(|f| format!("{head}{f}"))
+            .collect(),
+    }
+}
+
+/// Byte ranges of `text` where `query` appears, ignoring case. In order and
+/// non-overlapping. An empty query matches nothing.
+pub fn find(text: &str, query: &str) -> Vec<Range<usize>> {
+    let query: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let mut out = Vec::new();
+    if query.is_empty() {
+        return out;
+    }
+    let mut next_free = 0;
+    for (start, _) in text.char_indices() {
+        if start < next_free {
+            continue;
+        }
+        if let Some(end) = match_at(text, start, &query) {
+            out.push(start..end);
+            next_free = end;
+        }
+    }
+    out
+}
+
+/// Where a match of the (lowercased) query starting at byte `start` ends.
+fn match_at(text: &str, start: usize, query: &[char]) -> Option<usize> {
+    let mut want = query.iter();
+    let mut next = want.next();
+    for (i, c) in text[start..].char_indices() {
+        // Some characters lowercase to several, e.g. 'İ'.
+        for lower in c.to_lowercase() {
+            match next {
+                Some(&q) if q == lower => next = want.next(),
+                Some(_) => return None,
+                None => break,
+            }
+        }
+        if next.is_none() {
+            return Some(start + i + c.len_utf8());
+        }
+    }
+    None
+}
+
+/// A `/` search in the open chat. TDLib searches the whole history and
+/// returns matches newest first, a page at a time.
+pub struct MessageSearch {
+    /// The search as typed, filters and all, for the pane's title and to
+    /// match TDLib's answers.
+    pub query: String,
+    /// What TDLib is asked for.
+    pub ask: Query,
+    /// Matching message ids, newest first, as far as fetched.
+    pub results: Vec<i64>,
+    /// Index into `results` of the match the cursor was sent to.
+    pub current: Option<usize>,
+    /// TDLib's estimate of how many messages match; -1 if it doesn't know.
+    total: i32,
+    /// Where the next page of results starts.
+    pub next_from: i64,
+    /// Or this, for words found in a secret chat.
+    pub next_offset: String,
+    /// Every match has been fetched.
+    pub done: bool,
+    /// A page of results is being fetched.
+    pub loading: bool,
+    /// The match to go to once the page being fetched arrives.
+    pub wanted: Option<usize>,
+}
+
+impl MessageSearch {
+    pub fn new(query: String, ask: Query) -> Self {
+        Self {
+            query,
+            ask,
+            results: Vec::new(),
+            current: None,
+            total: -1,
+            next_from: 0,
+            next_offset: String::new(),
+            done: false,
+            loading: false,
+            wanted: None,
+        }
+    }
+
+    pub fn add(&mut self, found: Found) {
+        for id in found.ids {
+            if !self.results.contains(&id) {
+                self.results.push(id);
+            }
+        }
+        self.total = found.total;
+        self.next_from = found.next_from;
+        self.next_offset = found.next_offset;
+        // Neither means no more pages.
+        self.done = self.next_from == 0 && self.next_offset.is_empty();
+    }
+
+    /// "3 of 41" for the pane title, or "searching…" before the first match.
+    pub fn position(&self) -> String {
+        match self.current {
+            Some(i) => {
+                let total = (self.total.max(0) as usize).max(self.results.len());
+                format!("{} {} {total}", i + 1, lang::t("of"))
+            }
+            None => lang::t("searching…").into(),
+        }
+    }
+}
+
+/// One match in the media browser: what a `/` search with `has:` lists.
+pub struct MediaRow {
+    pub id: i64,
+    /// What it holds: the file's name, "Photo", "Video message"…
+    pub label: String,
+    pub sender: Sender,
+    pub outgoing: bool,
+    pub date: i32,
+    /// Its file's number, for `O` to show it in the file manager: none for
+    /// what Enter wouldn't open or `y` wouldn't copy.
+    pub file_id: Option<i32>,
+    /// The file is on this computer already.
+    pub downloaded: bool,
+}
+
+impl MediaRow {
+    fn of(message: tdlib_rs::types::Message) -> Self {
+        let id = message.id;
+        Self::of_msg(id, &Msg::from(message))
+    }
+
+    fn of_msg(id: i64, msg: &Msg) -> Self {
+        let label = if msg.video.is_some() {
+            lang::t("Video message").into()
+        } else if msg.voice.is_some() {
+            lang::t("Voice message").into()
+        } else if let Some(file) = &msg.file {
+            file.label.clone()
+        } else if msg.photo.is_some() {
+            lang::t("Photo").into()
+        } else {
+            msg.snippet()
+        };
+        Self {
+            id,
+            label,
+            sender: msg.sender,
+            outgoing: msg.outgoing,
+            date: msg.date,
+            file_id: crate::app::openable_file(msg)
+                .filter(|_| crate::viewer::cant_copy(msg).is_none())
+                .map(|f| f.id),
+            downloaded: msg.file.as_ref().is_some_and(|f| f.downloaded),
+        }
+    }
+}
+
+/// The media browser: every match of a `/` search with `has:` in one
+/// list, paged from Telegram until done. Enter goes to the message.
+pub struct MediaMenu {
+    /// The search as typed, to match TDLib's answers and for the title.
+    pub query: String,
+    /// What TDLib is asked for.
+    pub ask: Query,
+    /// Matches, newest first, as far as fetched.
+    pub rows: Vec<MediaRow>,
+    pub selected: usize,
+    /// TDLib's estimate of how many match in all; -1 if unknown.
+    pub total: i32,
+    /// Where the next page of results starts.
+    pub next_from: i64,
+    /// Or this, for words found in a secret chat.
+    pub next_offset: String,
+    /// Every match has been fetched.
+    pub done: bool,
+    /// A page of results is being fetched.
+    pub loading: bool,
+    /// Why the search failed, if it did: shown in the window.
+    pub error: Option<String>,
+}
+
+impl MediaMenu {
+    pub fn new(query: String, ask: Query) -> Self {
+        Self {
+            query,
+            ask,
+            rows: Vec::new(),
+            selected: 0,
+            total: -1,
+            next_from: 0,
+            next_offset: String::new(),
+            done: false,
+            loading: false,
+            error: None,
+        }
+    }
+
+    pub fn add(&mut self, found: Found) {
+        self.total = found.total;
+        self.next_from = found.next_from;
+        self.next_offset = found.next_offset;
+        // Neither means no more pages.
+        self.done = self.next_from == 0 && self.next_offset.is_empty();
+        for message in found.messages {
+            if self.rows.iter().any(|r| r.id == message.id) {
+                continue;
+            }
+            self.rows.push(MediaRow::of(message));
+        }
+        // Newest at the top, however the pages came in.
+        self.rows
+            .sort_by(|a, b| b.date.cmp(&a.date).then(b.id.cmp(&a.id)));
+    }
+
+    /// Down (`delta` > 0) or up the list.
+    pub fn move_by(&mut self, delta: isize) {
+        if self.rows.is_empty() {
+            return;
+        }
+        self.selected = self
+            .selected
+            .saturating_add_signed(delta)
+            .min(self.rows.len() - 1);
+    }
+
+    /// The first or the last row.
+    pub fn jump(&mut self, last: bool) {
+        if self.rows.is_empty() {
+            return;
+        }
+        self.selected = if last { self.rows.len() - 1 } else { 0 };
+    }
+
+    /// The row under the cursor.
+    pub fn current(&self) -> Option<&MediaRow> {
+        self.rows.get(self.selected)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found<'a>(text: &'a str, query: &str) -> Vec<&'a str> {
+        find(text, query).into_iter().map(|r| &text[r]).collect()
+    }
+
+    #[test]
+    fn matches_ignore_case_and_keep_the_original_text() {
+        assert_eq!(
+            found("Hello hello HELLO", "hello"),
+            ["Hello", "hello", "HELLO"]
+        );
+        assert_eq!(found("Café au lait", "CAFÉ"), ["Café"]);
+        assert_eq!(found("aaaa", "aa"), ["aa", "aa"], "no overlaps");
+        assert!(found("abc", "").is_empty());
+        assert!(found("abc", "abcd").is_empty());
+    }
+
+    #[test]
+    fn ranges_are_byte_ranges_around_wide_characters() {
+        let text = "🎉 Đà Nẵng 🎉";
+        assert_eq!(found(text, "nẵng"), ["Nẵng"]);
+        // 'İ' lowercases to two characters; the match still ends on a char boundary.
+        assert_eq!(found("İstanbul", "i̇st"), ["İst"]);
+    }
+
+    #[test]
+    fn the_media_browser_offers_no_file_enter_or_y_would_keep_back() {
+        let (_, mut msg) = crate::messages::tests::page([1]).remove(0);
+        msg.file = Some(crate::messages::MediaFile {
+            id: 9,
+            label: "File: map.pdf".into(),
+            photo: false,
+            downloaded: true,
+        });
+        assert_eq!(MediaRow::of_msg(1, &msg).file_id, Some(9));
+        msg.saveable = false;
+        assert_eq!(MediaRow::of_msg(1, &msg).file_id, None, "can't be saved");
+        msg.saveable = true;
+        msg.destruct = Some(crate::secret::Destruct {
+            after: 10,
+            on_open: true,
+            ends: None,
+        });
+        assert_eq!(
+            MediaRow::of_msg(1, &msg).file_id,
+            None,
+            "seen only while open"
+        );
+    }
+
+    #[test]
+    fn the_media_browser_moves_by_rows() {
+        let mut menu = MediaMenu::new("has:file".into(), parse("has:file").unwrap());
+        assert!(menu.current().is_none());
+        menu.move_by(1);
+        menu.jump(true);
+
+        let row = |id| MediaRow {
+            id,
+            label: format!("file {id}"),
+            sender: Sender::User(1),
+            outgoing: false,
+            date: 0,
+            file_id: Some(id as i32),
+            downloaded: false,
+        };
+        menu.rows = vec![row(9), row(7), row(5)];
+        assert_eq!(menu.current().unwrap().id, 9);
+        menu.move_by(1);
+        assert_eq!(menu.current().unwrap().id, 7);
+        menu.move_by(10);
+        assert_eq!(menu.current().unwrap().id, 5, "no further than the last");
+        menu.move_by(-10);
+        assert_eq!(menu.current().unwrap().id, 9, "no further than the first");
+        menu.jump(true);
+        assert_eq!(menu.current().unwrap().id, 5);
+        menu.jump(false);
+        assert_eq!(menu.current().unwrap().id, 9);
+    }
+
+    #[test]
+    fn from_this_is_everyone_here() {
+        let query = parse("has:file").unwrap();
+        assert_eq!(query.has, Some(Has::File));
+        assert_eq!(query.from, None);
+
+        // Everyone in the chat the search is in: no sender filter.
+        let query = parse("has:file from:this").unwrap();
+        assert_eq!(query.has, Some(Has::File));
+        assert_eq!(query.from, None);
+
+        let query = parse("has:Video from:@Maya").unwrap();
+        assert_eq!(query.has, Some(Has::Video));
+        assert_eq!(query.from, Some(Who::Username("Maya".into())));
+    }
+
+    #[test]
+    fn filters_mix_with_the_words_in_any_order() {
+        let query = parse("trail FROM:@Maya has:Photo before:2025-10-01 map").unwrap();
+        assert_eq!(query.words, "trail map");
+        assert_eq!(query.from, Some(Who::Username("Maya".into())));
+        assert_eq!(query.has, Some(Has::Photo));
+        let day = |s| day_start(s).unwrap();
+        assert_eq!(query.before, Some(day("2025-10-01")));
+        assert_eq!(day("2025-10-02") - day("2025-10-01"), 86_400);
+
+        assert_eq!(parse("from:me").unwrap().from, Some(Who::Me));
+        assert_eq!(
+            parse("from:Alice").unwrap().from,
+            Some(Who::Name("Alice".into()))
+        );
+        let both = parse("has:media after:2025-09-01 before:2025-10-01").unwrap();
+        assert_eq!(both.after, Some(day("2025-09-01")));
+        assert_eq!(
+            parse("12:30 http://x.com").unwrap().words,
+            "12:30 http://x.com"
+        );
+    }
+
+    #[test]
+    fn a_filter_that_cant_be_read_says_why() {
+        let why = |typed| parse(typed).unwrap_err();
+        assert_eq!(why("has:photo has:video"), "Only one has: at a time");
+        assert!(why("has:sticker").starts_with("has: takes photo"));
+        assert!(why("from: hi").starts_with("from: takes me"));
+        assert_eq!(
+            why("hi before:10/01/2025"),
+            "Dates are like 2025-10-01, not \"10/01/2025\""
+        );
+        assert_eq!(
+            why("before:2025-10-01"),
+            "Add words, from: or has: to search for"
+        );
+        assert!(why("hi after:2025-10-01 before:2025-10-01").starts_with("after: has to be"));
+    }
+
+    #[test]
+    fn in_russian_a_filter_that_cant_be_read_says_why_in_russian() {
+        crate::lang::set(crate::lang::Lang::Ru);
+        let why = |typed| parse(typed).unwrap_err();
+        assert_eq!(
+            why("has:photo has:video"),
+            "has: можно указать только один раз"
+        );
+        assert_eq!(
+            why("hi before:10/01/2025"),
+            "Даты пишутся как 2025-10-01, а не «10/01/2025»"
+        );
+        let mut search = MessageSearch::new("hi".into(), parse("hi").unwrap());
+        assert_eq!(search.position(), "ищу…");
+        search.add(Found {
+            ids: vec![9, 7],
+            messages: Vec::new(),
+            total: 2,
+            next_from: 0,
+            next_offset: String::new(),
+        });
+        search.current = Some(0);
+        assert_eq!(search.position(), "1 из 2");
+    }
+
+    #[test]
+    fn in_vietnamese_a_filter_that_cant_be_read_says_why_in_vietnamese() {
+        crate::lang::set(crate::lang::Lang::Vi);
+        let why = |typed| parse(typed).unwrap_err();
+        assert_eq!(why("has:photo has:video"), "Chỉ được dùng has: một lần");
+        assert_eq!(
+            why("hi before:10/01/2025"),
+            "Ngày phải viết như 2025-10-01, không phải \"10/01/2025\""
+        );
+        let mut search = MessageSearch::new("hi".into(), parse("hi").unwrap());
+        assert_eq!(search.position(), "đang tìm…");
+        search.add(Found {
+            ids: vec![9, 7],
+            messages: Vec::new(),
+            total: 2,
+            next_from: 0,
+            next_offset: String::new(),
+        });
+        search.current = Some(0);
+        assert_eq!(search.position(), "1 / 2");
+    }
+
+    #[test]
+    fn tab_finishes_the_last_word_with_a_filter_or_what_it_takes() {
+        let people = ["me".to_string(), "@maya".to_string(), "@leo".to_string()];
+        let tab = |typed| complete(typed, &people, "2026-10-07");
+        assert_eq!(tab(""), ["from:", "has:", "before:", "after:"]);
+        assert_eq!(tab("trail h"), ["trail has:"]);
+        assert_eq!(tab("has:v"), ["has:video", "has:voice"]);
+        assert_eq!(tab("from:"), ["from:me", "from:@maya", "from:@leo"]);
+        assert_eq!(tab("trail from:@M"), ["trail from:@maya"]);
+        assert_eq!(tab("before:"), ["before:2026-10-07"]);
+        assert!(tab("before:2025").is_empty());
+        assert!(tab("trail").is_empty());
+        assert_eq!(
+            tab("trail\u{a0}h"),
+            ["trail\u{a0}has:"],
+            "after a no-break space"
+        );
+    }
+
+    #[test]
+    fn results_pile_up_without_duplicates() {
+        let mut search = MessageSearch::new("hi".into(), parse("hi").unwrap());
+        assert_eq!(search.position(), "searching…");
+        search.add(Found {
+            ids: vec![9, 7],
+            messages: Vec::new(),
+            total: 3,
+            next_from: 7,
+            next_offset: String::new(),
+        });
+        assert!(!search.done);
+        search.add(Found {
+            ids: vec![7, 2],
+            messages: Vec::new(),
+            total: 3,
+            next_from: 0,
+            next_offset: String::new(),
+        });
+        assert_eq!(search.results, [9, 7, 2]);
+        assert!(search.done);
+        search.current = Some(1);
+        assert_eq!(search.position(), "2 of 3");
+    }
+
+    #[test]
+    fn a_secret_chats_search_goes_on_from_where_tdlib_says() {
+        let mut search = MessageSearch::new("hi".into(), parse("hi").unwrap());
+        search.add(Found {
+            ids: vec![9, 7],
+            messages: Vec::new(),
+            total: 3,
+            next_from: 0,
+            next_offset: "7".into(),
+        });
+        assert!(!search.done, "an offset to go on from");
+        assert_eq!(search.next_offset, "7");
+        search.add(Found {
+            ids: vec![2],
+            messages: Vec::new(),
+            total: 3,
+            next_from: 0,
+            next_offset: String::new(),
+        });
+        assert!(search.done);
+    }
+}
